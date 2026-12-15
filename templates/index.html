@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block body %}
+<form class="search">
+  <input name="q" value="{{ q }}" placeholder="Tìm sản phẩm">
+  <select name="cat">
+    <option value="">Tất cả danh mục</option>
+    {% for c in cats %}<option {{ 'selected' if c.category==cat }}>{{ c.category }}</option>{% endfor %}
+  </select>
+  <button>Tìm</button>
+</form>
+<div class="grid">
+  {% for p in products %}
+  <a class="card" href="{{ url_for('product', pid=p.id) }}">
+    <div class="thumb">{% if p.image %}<img src="{{ p.image }}" alt="{{ p.name }}">{% else %}{{ p.name[0] }}{% endif %}
+    </div>
+    <h3>{{ p.name }}</h3>
+    <span class="price">{{ p.price|vnd }}</span>
+
+    {% if p.stock == 0 %}
+    <span class="stock-out">Hết hàng</span>
+    {% elif 1 <= p.stock <=5 %} <span class="stock-low">Sắp hết</span>
+      {% endif %}
+  </a>
+  {% else %}<p>Không tìm thấy sản phẩm. Thử từ khoá khác.</p>{% endfor %}
+</div>
+{% endblock %}

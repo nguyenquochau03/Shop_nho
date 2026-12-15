@@ -1,0 +1,444 @@
+import os
+import secrets
+import sqlite3
+from functools import wraps
+from pathlib import Path
+
+import click
+from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from markupsafe import Markup
+from werkzeug.security import check_password_hash, generate_password_hash
+
+app = Flask(__name__)
+app.config.update(
+    SECRET_KEY=os.environ.get("SECRET_KEY") or secrets.token_hex(32),
+    SESSION_COOKIE_SAMESITE="Lax",
+)
+DB = Path(__file__).with_name("shop.db")
+STATUSES = ["Chờ xử lý", "Đang giao", "Hoàn tất"]
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS users(
+  id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL,
+  password TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS products(
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL,
+  price INTEGER NOT NULL CHECK(price >= 0), stock INTEGER NOT NULL CHECK(stock >= 0),
+  image TEXT DEFAULT '', description TEXT DEFAULT '', active INTEGER NOT NULL DEFAULT 1);
+CREATE TABLE IF NOT EXISTS orders(
+  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+  name TEXT NOT NULL, phone TEXT NOT NULL, address TEXT NOT NULL,
+  total INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'Chờ xử lý',
+  created TEXT NOT NULL DEFAULT (datetime('now','localtime')));
+CREATE TABLE IF NOT EXISTS order_items(
+  order_id INTEGER NOT NULL REFERENCES orders(id),
+  product_id INTEGER NOT NULL REFERENCES products(id),
+  qty INTEGER NOT NULL, price INTEGER NOT NULL);
+"""
+
+SEED = [
+    ("Áo thun cotton", "Thời trang", 149000, 50, "Cotton 100%, thoáng mát."),
+    ("Tai nghe Bluetooth", "Điện tử", 590000, 20, "Pin 24 giờ, chống ồn."),
+    ("Bình giữ nhiệt 500ml", "Gia dụng", 220000, 35, "Inox 304, giữ nóng 12 giờ."),
+    ("Balo laptop", "Thời trang", 450000, 15, "Chống nước, vừa laptop 15,6 inch."),
+]
+
+
+def db():
+    if "db" not in g:
+        g.db = sqlite3.connect(DB)
+        g.db.row_factory = sqlite3.Row
+        g.db.execute("PRAGMA foreign_keys = ON")
+        # LIKE của SQLite không phân biệt hoa/thường được với tiếng Việt
+        g.db.create_function("fold", 1, str.casefold)
+    return g.db
+
+
+@app.teardown_appcontext
+def close_db(_):
+    conn = g.pop("db", None)
+    if conn is not None:
+        conn.close()
+
+
+def init_db():
+    conn = sqlite3.connect(DB)
+    with conn:
+        conn.executescript(SCHEMA)
+        if not conn.execute("SELECT 1 FROM products").fetchone():
+            conn.executemany(
+                "INSERT INTO products(name,category,price,stock,description) VALUES(?,?,?,?,?)",
+                SEED,
+            )
+    conn.close()
+
+
+init_db()
+app.jinja_env.globals["csrf"] = lambda: Markup(
+    f'<input type="hidden" name="csrf" value="{session["csrf"]}">'
+)
+
+
+@app.template_filter("vnd")
+def vnd(n):
+    return f"{n:,}".replace(",", ".") + "₫"
+
+
+@app.before_request
+def load_user_and_check_csrf():
+    session.setdefault("csrf", secrets.token_hex(16))
+    if request.method == "POST" and not secrets.compare_digest(
+        request.form.get("csrf", "").encode(), session["csrf"].encode()
+    ):
+        abort(400)
+    uid = session.get("uid")
+    g.user = db().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone() if uid else None
+
+
+def login_required(view):
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        if not g.user:
+            flash("Vui lòng đăng nhập.")
+            return redirect(url_for("auth", mode="login"))
+        return view(*args, **kwargs)
+
+    return wrapper
+
+
+def admin_required(view):
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        if not g.user or not g.user["is_admin"]:
+            abort(403)
+        return view(*args, **kwargs)
+
+    return wrapper
+
+
+def get_product(pid):
+    row = db().execute("SELECT * FROM products WHERE id=? AND active=1", (pid,)).fetchone()
+    return row or abort(404)
+
+
+def cart_items():
+    items = []
+    for pid, qty in session.get("cart", {}).items():
+        p = db().execute("SELECT * FROM products WHERE id=? AND active=1", (pid,)).fetchone()
+        if p:
+            items.append((p, qty))
+    return items, sum(p["price"] * qty for p, qty in items)
+
+
+def fetch_orders(where="", args=()):
+    rows = db().execute(f"SELECT * FROM orders {where} ORDER BY id DESC", args).fetchall()
+    return [
+        (
+            o,
+            db()
+            .execute(
+                "SELECT i.*, p.name FROM order_items i JOIN products p ON p.id=i.product_id WHERE order_id=?",
+                (o["id"],),
+            )
+            .fetchall(),
+        )
+        for o in rows
+    ]
+
+
+@app.route("/")
+def index():
+    q = request.args.get("q", "").strip()
+    cat = request.args.get("cat", "")
+    sql, args = "SELECT * FROM products WHERE active=1", []
+    if q:
+        sql += " AND fold(name) LIKE ?"
+        args.append(f"%{q.casefold()}%")
+    if cat:
+        sql += " AND category=?"
+        args.append(cat)
+    products = db().execute(sql + " ORDER BY id DESC", args).fetchall()
+    cats = db().execute("SELECT DISTINCT category FROM products WHERE active=1").fetchall()
+    return render_template("index.html", products=products, cats=cats, q=q, cat=cat)
+
+
+@app.route("/product/<int:pid>")
+def product(pid):
+    return render_template("product.html", p=get_product(pid))
+
+
+@app.route("/cart")
+def cart():
+    items, total = cart_items()
+    return render_template("cart.html", items=items, total=total)
+
+
+@app.post("/cart/<int:pid>")
+def update_cart(pid):
+    p = get_product(pid)
+    items = dict(session.get("cart", {}))
+    key = str(pid)
+    qty = request.form.get("qty", 1, type=int)
+    if request.form.get("mode") == "add":
+        qty += items.get(key, 0)
+    qty = min(qty, p["stock"])
+    if qty > 0:
+        items[key] = qty
+    else:
+        items.pop(key, None)
+    session["cart"] = items
+    return redirect(url_for("cart"))
+
+
+@app.post("/cart/clear")
+def clear_cart():
+    session.pop("cart", None)
+    flash("Đã xoá toàn bộ giỏ hàng.", "success")
+    return redirect(url_for("cart"))
+
+
+@app.post("/checkout")
+@login_required
+def checkout():
+    items, total = cart_items()
+    info = [request.form.get(k, "").strip() for k in ("name", "phone", "address")]
+    if not items or not all(info):
+        flash("Giỏ hàng trống hoặc thiếu thông tin giao hàng.")
+        return redirect(url_for("cart"))
+    conn = db()
+    try:
+        with conn:  # một transaction: lỗi thì rollback toàn bộ
+            oid = conn.execute(
+                "INSERT INTO orders(user_id,name,phone,address,total) VALUES(?,?,?,?,?)",
+                (g.user["id"], *info, total),
+            ).lastrowid
+            for p, qty in items:
+                cur = conn.execute(
+                    "UPDATE products SET stock=stock-? WHERE id=? AND stock>=?", (qty, p["id"], qty)
+                )
+                if cur.rowcount == 0:
+                    raise ValueError(p["name"])
+                conn.execute(
+                    "INSERT INTO order_items VALUES(?,?,?,?)", (oid, p["id"], qty, p["price"])
+                )
+    except ValueError as e:
+        flash(f"Sản phẩm “{e}” không đủ hàng.")
+        return redirect(url_for("cart"))
+    session.pop("cart", None)
+    flash("Đặt hàng thành công!")
+    return redirect(url_for("orders"))
+
+
+@app.route("/account/password", methods=["GET", "POST"])
+@login_required
+def change_password():
+    if request.method == "POST":
+        old_password = request.form.get("old_password", "")
+        new_password = request.form.get("new_password", "")
+        confirm_password = request.form.get("confirm_password", "")
+
+        if not check_password_hash(g.user["password"], old_password):
+            flash("Mật khẩu hiện tại không chính xác.", "danger")
+            return redirect(url_for("change_password"))
+
+        if len(new_password) < 8:
+            flash("Mật khẩu mới phải có ít nhất 8 ký tự.", "danger")
+            return redirect(url_for("change_password"))
+
+        if new_password != confirm_password:
+            flash("Mật khẩu xác nhận không khớp.", "danger")
+            return redirect(url_for("change_password"))
+
+        with db() as conn:
+            conn.execute(
+                "UPDATE users SET password=? WHERE id=?",
+                (generate_password_hash(new_password), g.user["id"]),
+            )
+
+        flash("Đổi mật khẩu thành công!", "success")
+        return redirect(url_for("change_password"))
+
+    return render_template("password.html")
+
+
+@app.route("/<any(login, register):mode>", methods=["GET", "POST"])
+def auth(mode):
+    if request.method == "POST":
+        email = request.form["email"].strip().lower()
+        password = request.form["password"]
+        if mode == "register":
+            if len(password) < 8:
+                flash("Mật khẩu cần ít nhất 8 ký tự.")
+                return redirect(request.path)
+            try:
+                with db() as conn:
+                    conn.execute(
+                        "INSERT INTO users(email,password) VALUES(?,?)",
+                        (email, generate_password_hash(password)),
+                    )
+            except sqlite3.IntegrityError:
+                flash("Email đã được đăng ký.")
+                return redirect(request.path)
+        user = db().execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        if user and check_password_hash(user["password"], password):
+            items = session.get("cart", {})
+            session.clear()  # chống session fixation
+            session.update(uid=user["id"], cart=items)
+            return redirect(url_for("index"))
+        flash("Sai email hoặc mật khẩu.")
+    return render_template("auth.html", mode=mode)
+
+
+@app.post("/logout")
+def logout():
+    session.clear()
+    return redirect(url_for("index"))
+
+
+@app.route("/orders")
+@login_required
+def orders():
+    return render_template("orders.html", orders=fetch_orders("WHERE user_id=?", (g.user["id"],)))
+
+
+@app.post("/orders/<int:oid>/cancel")
+@login_required
+def cancel_order(oid):
+    conn = db()
+    try:
+        with conn:
+            cur = conn.execute(
+                "UPDATE orders SET status='Đã hủy' "
+                "WHERE id=? AND status='Chờ xử lý' AND (user_id=? OR ?=1)",
+                (oid, g.user["id"], g.user["is_admin"]),
+            )
+            if cur.rowcount != 1:
+                raise ValueError("không hủy được")
+
+            lines = conn.execute(
+                "SELECT product_id, qty FROM order_items WHERE order_id=?", (oid,)
+            ).fetchall()
+            for line in lines:
+                conn.execute(
+                    "UPDATE products SET stock=stock+? WHERE id=?",
+                    (line["qty"], line["product_id"]),
+                )
+    except ValueError:
+        flash("Không thể hủy đơn hàng này.")
+    else:
+        flash(
+            "Đã hủy đơn hàng và hoàn lại số lượng vào kho."
+            if g.user["is_admin"]
+            else "Đã hủy đơn hàng."
+        )
+    return redirect(url_for("admin" if g.user["is_admin"] else "orders"))
+
+
+@app.route("/admin")
+@admin_required
+def admin():
+    products = db().execute("SELECT * FROM products WHERE active=1 ORDER BY id DESC").fetchall()
+    return render_template(
+        "admin.html", products=products, orders=fetch_orders(), statuses=STATUSES
+    )
+
+
+@app.route("/admin/product/new", methods=["GET", "POST"])
+@app.route("/admin/product/<int:pid>", methods=["GET", "POST"])
+@admin_required
+def edit_product(pid=None):
+    p = get_product(pid) if pid else None
+
+    if request.method == "POST":
+        f = request.form
+        name = f.get("name", "").strip()
+        category = f.get("category", "").strip()
+
+        if not name or not category:
+            flash("Tên sản phẩm và danh mục không được để trống.", "danger")
+            return render_template("product_form.html", p=p, form_data=f)
+
+        values = (
+            name,
+            category,
+            max(f.get("price", 0, type=int), 0),
+            max(f.get("stock", 0, type=int), 0),
+            f.get("image", "").strip(),
+            f.get("description", "").strip(),
+        )
+
+        with db() as conn:
+            if p:
+                conn.execute(
+                    "UPDATE products SET name=?,category=?,price=?,stock=?,image=?,"
+                    "description=? WHERE id=?",
+                    (*values, pid),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO products(name,category,price,stock,image,description) "
+                    "VALUES(?,?,?,?,?,?)",
+                    values,
+                )
+
+        flash("Cập nhật sản phẩm thành công." if p else "Thêm sản phẩm thành công.", "success")
+        return redirect(url_for("admin"))
+
+    return render_template("product_form.html", p=p, form_data={})
+
+
+@app.route("/admin/hidden-products")
+@admin_required
+def hidden_products():
+    products = db().execute("SELECT * FROM products WHERE active=0 ORDER BY id DESC").fetchall()
+
+    return render_template("hidden_products.html", products=products)
+
+
+@app.post("/admin/product/<int:pid>/restore")
+@admin_required
+def restore_product(pid):
+    with db() as conn:
+        cur = conn.execute("UPDATE products SET active=1 WHERE id=? AND active=0", (pid,))
+
+    if cur.rowcount == 1:
+        flash("Đã khôi phục sản phẩm thành công.", "success")
+    else:
+        flash("Sản phẩm không tồn tại hoặc đã được khôi phục.", "danger")
+
+    return redirect(url_for("hidden_products"))
+
+
+@app.post("/admin/product/<int:pid>/delete")
+@admin_required
+def delete_product(pid):
+    with db() as conn:  # ẩn thay vì xoá để giữ lịch sử đơn hàng
+        conn.execute("UPDATE products SET active=0 WHERE id=?", (pid,))
+    return redirect(url_for("admin"))
+
+
+@app.post("/admin/order/<int:oid>")
+@admin_required
+def order_status(oid):
+    status = request.form.get("status")
+    if status in STATUSES:
+        with db() as conn:
+            conn.execute("UPDATE orders SET status=? WHERE id=?", (status, oid))
+    return redirect(url_for("admin"))
+
+
+@app.cli.command("create-admin")
+@click.argument("email")
+@click.password_option()
+def create_admin(email, password):
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO users(email,password,is_admin) VALUES(?,?,1) "
+            "ON CONFLICT(email) DO UPDATE SET password=excluded.password, is_admin=1",
+            (email.strip().lower(), generate_password_hash(password)),
+        )
+    click.echo("Đã tạo tài khoản quản trị.")
+
+
+if __name__ == "__main__":
+    app.run()

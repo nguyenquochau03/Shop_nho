@@ -1,0 +1,212 @@
+:root {
+    color-scheme: light;
+    --bg: #f2f6f4;
+    --ink: #12302b;
+    --card: #fff;
+    --accent: #00715c;
+    --line: #cfded8;
+    --danger: #b91c1c;
+    --warn: #b45309;
+}
+
+@media (prefers-color-scheme:dark) {
+    :root {
+        color-scheme: dark;
+        --bg: #0f1f1c;
+        --ink: #e6f0ec;
+        --card: #172b27;
+        --accent: #4fd1b0;
+        --line: #2b463f;
+        --danger: #f87171;
+        --warn: #fbbf24;
+    }
+}
+
+* {
+    box-sizing: border-box
+}
+
+body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font: 16px/1.5 "Be Vietnam Pro", system-ui, sans-serif
+}
+
+header,
+nav,
+form {
+    display: flex;
+    gap: .75rem;
+    align-items: center;
+    flex-wrap: wrap
+}
+
+header {
+    justify-content: space-between;
+    padding: 1rem 5%;
+    border-bottom: 4px solid var(--accent)
+}
+
+main {
+    max-width: 1000px;
+    margin: auto;
+    padding: 1.5rem
+}
+
+a {
+    color: inherit
+}
+
+.logo {
+    font-weight: 800;
+    font-size: 1.5rem;
+    text-decoration: none
+}
+
+input,
+select,
+textarea {
+    font: inherit;
+    padding: .5rem;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--card);
+    color: var(--ink)
+}
+
+input[type=number] {
+    width: 5rem
+}
+
+button {
+    font: inherit;
+    font-weight: 600;
+    padding: .5rem 1rem;
+    border: 0;
+    border-radius: 6px;
+    background: var(--accent);
+    color: var(--bg);
+    cursor: pointer
+}
+
+button.link {
+    background: none;
+    color: var(--accent);
+    padding: 0
+}
+
+.price {
+    display: inline-block;
+    background: #ffd23f;
+    color: #12302b;
+    font-weight: 800;
+    padding: .1rem .5rem;
+    border-radius: 3px;
+    margin-right: .5rem
+}
+
+.grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+    gap: 1rem;
+    margin-top: 1.5rem
+}
+
+.card,
+.order {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 1rem;
+    text-decoration: none
+}
+
+.order {
+    margin-bottom: 1rem
+}
+
+.thumb {
+    aspect-ratio: 1;
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    font-size: 4rem;
+    font-weight: 800;
+    color: var(--accent);
+    background: var(--bg);
+    border-radius: 8px
+}
+
+.thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover
+}
+
+.detail {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 2rem
+}
+
+.stack {
+    flex-direction: column;
+    align-items: stretch;
+    max-width: 420px
+}
+
+.stack label {
+    display: flex;
+    flex-direction: column
+}
+
+.scroll {
+    overflow-x: auto
+}
+
+table {
+    width: 100%;
+    border-collapse: collapse
+}
+
+td {
+    padding: .6rem;
+    border-bottom: 1px solid var(--line)
+}
+
+.flash {
+    padding: .75rem;
+    border-left: 4px solid var(--accent);
+    background: var(--card)
+}
+
+.stock-out,
+.stock-low {
+    display: block;
+    font-weight: bold;
+}
+
+.stock-out {
+    color: var(--danger);
+}
+
+.stock-low {
+    color: var(--warn);
+}
+
+.danger {
+    background: var(--danger);
+}
+
+.flash.danger {
+    border-left-color: var(--danger);
+    color: var(--danger);
+    background: var(--card);
+}
+
+.flash.success {
+    border-left-color: var(--accent);
+    color: var(--accent);
+    background: var(--card);
+}

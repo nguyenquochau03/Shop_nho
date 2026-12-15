@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block body %}
+{% set login = mode == 'login' %}
+<h1>{{ 'Đăng nhập' if login else 'Đăng ký' }}</h1>
+<form class="stack" method="post">{{ csrf() }}
+  <input type="email" name="email" placeholder="Email" required>
+  <input type="password" name="password" placeholder="Mật khẩu" required>
+  <button>{{ 'Đăng nhập' if login else 'Tạo tài khoản' }}</button>
+</form>
+<p><a href="{{ url_for('auth', mode='register' if login else 'login') }}">{{ 'Chưa có tài khoản? Đăng ký' if login else
+    'Đã có tài khoản? Đăng nhập' }}</a></p>
+{% endblock %}

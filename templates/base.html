@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="vi">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Chợ Nhỏ{% endblock %}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;600;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+
+<body>
+  <header>
+    <a class="logo" href="/">Chợ Nhỏ</a>
+    <nav>
+      <a href="{{ url_for('cart') }}">Giỏ hàng ({{ session.get('cart', {}).values()|sum }})</a>
+      {% if g.user %}
+      <a href="{{ url_for('orders') }}">Đơn hàng</a>
+      <a href="{{ url_for('change_password') }}">Đổi mật khẩu</a>
+      {% if g.user.is_admin %}<a href="{{ url_for('admin') }}">Quản trị</a>{% endif %}
+      <form method="post" action="{{ url_for('logout') }}">{{ csrf() }}<button class="link">Đăng xuất</button></form>
+      {% else %}
+      <a href="{{ url_for('auth', mode='login') }}">Đăng nhập</a>
+      {% endif %}
+      
+    </nav>
+  </header>
+  <main>
+    {% for cat, m in get_flashed_messages(with_categories=true) %}<p class="flash {{ cat }}">{{ m }}</p>{% endfor %}
+    {% block body %}{% endblock %}
+  </main>
+</body>
+
+</html>

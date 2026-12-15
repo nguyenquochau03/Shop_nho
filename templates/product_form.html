@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>{{ 'Sửa sản phẩm' if p else 'Thêm sản phẩm' }}</h1>
+<form class="stack" method="post">{{ csrf() }}
+  {% for key, label, type in [('name','Tên','text'), ('category','Danh mục','text'), ('price','Giá (VND)','number'),
+  ('stock','Tồn kho','number'), ('image','URL ảnh (tuỳ chọn)','url')] %}
+  <label>{{ label }}
+    <input name="{{ key }}" type="{{ type }}" value="{{ form_data.get(key, p[key] if p else '') }}" {{ 'required' if 
+      key != 'image' }} {{ 'min=0' if type == 'number' }}>
+  </label>
+  {% endfor %}
+  <label>Mô tả<textarea name="description">{{ form_data.get('description', p['description'] if p else '') }}</textarea></label>
+  <button type="submit">Lưu sản phẩm</button>
+</form>
+{% endblock %}
