@@ -15,12 +15,12 @@ def db_query(sql, args=()):
     return rows
 
 
-def them_san_pham(ten="Sản phẩm thử", ton_kho=3):
+def them_san_pham(ten="Sản phẩm thử", ton_kho=3, gia=100000):
     conn = sqlite3.connect(shop.DB)
     with conn:
         pid = conn.execute(
             "INSERT INTO products(name,category,price,stock) VALUES(?,?,?,?)",
-            (ten, "Thử", 100000, ton_kho),
+            (ten, "Thử", gia, ton_kho),
         ).lastrowid
     conn.close()
     return pid
@@ -175,3 +175,53 @@ def test_an_roi_khoi_phuc_san_pham(client):
 
     html = client.get("/").get_data(as_text=True)
     assert "Sản phẩm cần khôi phục" in html
+
+
+def them_nhieu_san_pham(so_luong, tien_to="Mẫu"):
+    for i in range(1, so_luong + 1):
+        them_san_pham(f"{tien_to} {i:02d}", ton_kho=5)
+
+
+# ---------- sắp xếp và phân trang ----------
+def test_sap_xep_theo_gia(client):
+    them_san_pham("Hàng rẻ nhất", gia=1000)
+    them_san_pham("Hàng đắt nhất", gia=9000000)
+
+    tang = client.get("/", query_string={"sort": "gia-tang"}).get_data(as_text=True)
+    assert tang.index("Hàng rẻ nhất") < tang.index("Hàng đắt nhất")
+
+    giam = client.get("/", query_string={"sort": "gia-giam"}).get_data(as_text=True)
+    assert giam.index("Hàng đắt nhất") < giam.index("Hàng rẻ nhất")
+
+
+def test_sort_khong_hop_le_van_chay(client):
+    assert client.get("/", query_string={"sort": "bay-ba"}).status_code == 200
+
+
+def test_phan_trang_8_san_pham_moi_trang(client):
+    them_nhieu_san_pham(10)  # 4 sản phẩm mẫu + 10 = 14, tức 8 + 6
+    trang_1 = client.get("/").get_data(as_text=True)
+    trang_2 = client.get("/", query_string={"page": 2}).get_data(as_text=True)
+    assert trang_1.count('class="card"') == 8
+    assert trang_2.count('class="card"') == 6
+
+
+def test_phan_trang_ket_hop_tim_kiem(client):
+    them_nhieu_san_pham(10, "Cam")  # 10 sản phẩm khớp, trang 2 chỉ còn 2
+    html = client.get("/", query_string={"q": "cam", "page": 2}).get_data(as_text=True)
+    assert html.count('class="card"') == 2
+
+
+def test_trang_khong_hop_le_khong_gay_loi(client):
+    them_nhieu_san_pham(10)
+    for page in ("abc", "0", "-3", "999"):
+        assert client.get("/", query_string={"page": page}).status_code == 200
+    cuoi = client.get("/", query_string={"page": 999}).get_data(as_text=True)
+    assert cuoi.count('class="card"') == 6  # vượt quá thì hiện trang cuối
+
+
+def test_link_phan_trang_giu_bo_loc(client):
+    them_nhieu_san_pham(10, "Cam")
+    html = client.get("/", query_string={"q": "cam", "sort": "gia-tang"}).get_data(as_text=True)
+    assert "page=2" in html
+    assert "q=cam" in html and "sort=gia-tang" in html

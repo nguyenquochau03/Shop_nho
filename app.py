@@ -150,6 +150,13 @@ def fetch_orders(where="", args=()):
 def index():
     q = request.args.get("q", "").strip()
     cat = request.args.get("cat", "")
+    sort = request.args.get("sort", "")
+
+    order_by = {
+        "gia-tang": "price ASC, id DESC",
+        "gia-giam": "price DESC, id DESC",
+    }.get(sort, "id DESC")
+
     sql, args = "SELECT * FROM products WHERE active=1", []
     if q:
         sql += " AND fold(name) LIKE ?"
@@ -157,9 +164,36 @@ def index():
     if cat:
         sql += " AND category=?"
         args.append(cat)
-    products = db().execute(sql + " ORDER BY id DESC", args).fetchall()
+
+    total = db().execute(sql.replace("SELECT *", "SELECT COUNT(*)"), args).fetchone()[0]
+
+    per_page = 8
+    total_pages = max(1, (total + per_page - 1) // per_page)
+
+    try:
+        page = int(request.args.get("page", 1))
+    except (TypeError, ValueError):
+        page = 1
+
+    page = max(1, min(page, total_pages))
+    offset = (page - 1) * per_page
+
+    products = (
+        db()
+        .execute(f"{sql} ORDER BY {order_by} LIMIT ? OFFSET ?", (*args, per_page, offset))
+        .fetchall()
+    )
     cats = db().execute("SELECT DISTINCT category FROM products WHERE active=1").fetchall()
-    return render_template("index.html", products=products, cats=cats, q=q, cat=cat)
+    return render_template(
+        "index.html",
+        products=products,
+        cats=cats,
+        q=q,
+        cat=cat,
+        sort=sort,
+        page=page,
+        total_pages=total_pages,
+    )
 
 
 @app.route("/product/<int:pid>")
