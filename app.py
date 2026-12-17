@@ -7,8 +7,18 @@ from functools import wraps
 from pathlib import Path
 
 import click
-from flask import (Flask, abort, flash, g, redirect, render_template, request,
-    send_from_directory, session, url_for)
+from flask import (
+    Flask,
+    abort,
+    flash,
+    g,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+    url_for,
+)
 from markupsafe import Markup
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -809,7 +819,7 @@ def create_coupon(code, kind, value, min_total, max_uses, expires):
         try:
             expires = date.fromisoformat(expires).isoformat()
         except ValueError:
-            raise click.BadParameter("Ngày hết hạn phải có dạng YYYY-MM-DD.")
+            raise click.BadParameter("Ngày hết hạn phải có dạng YYYY-MM-DD.") from None
 
     try:
         with db() as conn:
@@ -832,7 +842,7 @@ def create_coupon(code, kind, value, min_total, max_uses, expires):
     except sqlite3.IntegrityError:
         raise click.ClickException(
             "Mã đã tồn tại hoặc dữ liệu không hợp lệ."
-        )
+        ) from None
 
     click.echo(f"Đã tạo mã giảm giá {code}.")
 
