@@ -1,11 +1,23 @@
 import os
+import re
 import secrets
 import sqlite3
 from functools import wraps
 from pathlib import Path
 
 import click
-from flask import Flask, abort, flash, g, redirect, render_template, request, session, url_for
+from flask import (
+    Flask,
+    abort,
+    flash,
+    g,
+    redirect,
+    render_template,
+    request,
+    send_from_directory,
+    session,
+    url_for,
+)
 from markupsafe import Markup
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -42,6 +54,43 @@ SEED = [
     ("Bình giữ nhiệt 500ml", "Gia dụng", 220000, 35, "Inox 304, giữ nóng 12 giờ."),
     ("Balo laptop", "Thời trang", 450000, 15, "Chống nước, vừa laptop 15,6 inch."),
 ]
+
+UPLOAD_DIR = Path(__file__).with_name("uploads")
+MAX_UPLOAD_SIZE = 2 * 1024 * 1024  # 2 MB
+
+app.config["MAX_CONTENT_LENGTH"] = MAX_UPLOAD_SIZE
+
+
+def doan_loai_anh(data):
+    """Nhận diện định dạng ảnh bằng chữ ký nhị phân."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png", "image/png"
+
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpg", "image/jpeg"
+
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "gif", "image/gif"
+
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp", "image/webp"
+
+    raise ValueError("File tải lên không phải ảnh PNG, JPEG, GIF hoặc WEBP.")
+
+
+def luu_anh(file):
+    """Lưu ảnh với tên ngẫu nhiên do server tạo."""
+    data = file.read()
+    duoi, _ = doan_loai_anh(data)
+
+    UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+
+    ten_file = f"{secrets.token_hex(16)}.{duoi}"
+    duong_dan = UPLOAD_DIR / ten_file
+
+    duong_dan.write_bytes(data)
+
+    return f"/uploads/{ten_file}"
 
 
 def db():
@@ -368,6 +417,30 @@ def cancel_order(oid):
     return redirect(url_for("admin" if g.user["is_admin"] else "orders"))
 
 
+@app.route("/uploads/<name>")
+def uploaded_image(name):
+    cac_loai_anh = {
+        "png": "image/png",
+        "jpg": "image/jpeg",
+        "gif": "image/gif",
+        "webp": "image/webp",
+    }
+
+    match = re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|gif|webp)", name)
+
+    if not match:
+        abort(404)
+
+    response = send_from_directory(
+        UPLOAD_DIR,
+        name,
+        mimetype=cac_loai_anh[match.group(1)],
+    )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+
+    return response
+
+
 @app.route("/admin")
 @admin_required
 def admin():
@@ -392,28 +465,57 @@ def edit_product(pid=None):
             flash("Tên sản phẩm và danh mục không được để trống.", "danger")
             return render_template("product_form.html", p=p, form_data=f)
 
+        image_file = request.files.get("image_file")
+        anh_moi = None
+
+        # Mặc định giữ URL ảnh hiện tại hoặc URL được nhập.
+        image = f.get("image", "").strip()
+
+        if image_file and image_file.filename:
+            try:
+                anh_moi = luu_anh(image_file)
+                image = anh_moi
+            except ValueError as e:
+                flash(str(e), "danger")
+                return render_template("product_form.html", p=p, form_data=f), 400
+
         values = (
             name,
             category,
             max(f.get("price", 0, type=int), 0),
             max(f.get("stock", 0, type=int), 0),
-            f.get("image", "").strip(),
+            image,
             f.get("description", "").strip(),
         )
 
-        with db() as conn:
-            if p:
-                conn.execute(
-                    "UPDATE products SET name=?,category=?,price=?,stock=?,image=?,"
-                    "description=? WHERE id=?",
-                    (*values, pid),
-                )
-            else:
-                conn.execute(
-                    "INSERT INTO products(name,category,price,stock,image,description) "
-                    "VALUES(?,?,?,?,?,?)",
-                    values,
-                )
+        anh_cu = p["image"] if p else ""
+
+        try:
+            with db() as conn:
+                if p:
+                    conn.execute(
+                        "UPDATE products SET name=?,category=?,price=?,stock=?,image=?,"
+                        "description=? WHERE id=?",
+                        (*values, pid),
+                    )
+                else:
+                    conn.execute(
+                        "INSERT INTO products(name,category,price,stock,image,description) "
+                        "VALUES(?,?,?,?,?,?)",
+                        values,
+                    )
+        except Exception:
+            # Database lỗi thì dọn file mới đã tạo để tránh file mồ côi.
+            if anh_moi:
+                (UPLOAD_DIR / Path(anh_moi).name).unlink(missing_ok=True)
+            raise
+
+        # Chỉ xóa ảnh cũ sau khi database đã cập nhật thành công.
+        if anh_cu.startswith("/uploads/") and image != anh_cu:
+            ten_cu = anh_cu.removeprefix("/uploads/")
+
+            if re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|gif|webp)", ten_cu):
+                (UPLOAD_DIR / ten_cu).unlink(missing_ok=True)
 
         flash("Cập nhật sản phẩm thành công." if p else "Thêm sản phẩm thành công.", "success")
         return redirect(url_for("admin"))

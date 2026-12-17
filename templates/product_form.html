@@ -1,15 +1,53 @@
+
 {% extends "base.html" %}
 {% block body %}
 <h1>{{ 'Sửa sản phẩm' if p else 'Thêm sản phẩm' }}</h1>
-<form class="stack" method="post">{{ csrf() }}
-  {% for key, label, type in [('name','Tên','text'), ('category','Danh mục','text'), ('price','Giá (VND)','number'),
-  ('stock','Tồn kho','number'), ('image','URL ảnh (tuỳ chọn)','url')] %}
-  <label>{{ label }}
-    <input name="{{ key }}" type="{{ type }}" value="{{ form_data.get(key, p[key] if p else '') }}" {{ 'required' if 
-      key != 'image' }} {{ 'min=0' if type == 'number' }}>
+
+<form class="stack" method="post" enctype="multipart/form-data">
+  {{ csrf() }}
+
+  {% for key, label, type in [
+    ('name', 'Tên', 'text'),
+    ('category', 'Danh mục', 'text'),
+    ('price', 'Giá (VND)', 'number'),
+    ('stock', 'Tồn kho', 'number'),
+    ('image', 'URL ảnh (tuỳ chọn)', 'text')
+  ] %}
+  <label>
+    {{ label }}
+    <input
+      name="{{ key }}"
+      type="{{ type }}"
+      value="{{ form_data.get(key, p[key] if p else '') }}"
+      {{ 'required' if key != 'image' }}
+      {{ 'min=0' if type == 'number' }}
+    >
   </label>
   {% endfor %}
-  <label>Mô tả<textarea name="description">{{ form_data.get('description', p['description'] if p else '') }}</textarea></label>
+
+  <label>
+    Tải ảnh từ máy tính (PNG, JPG, GIF, WEBP)
+    <input
+      type="file"
+      name="image_file"
+      accept="image/png,image/jpeg,image/gif,image/webp"
+    >
+  </label>
+
+  {% if p and p['image'] %}
+  <p>Ảnh hiện tại:</p>
+  <img
+    src="{{ p['image'] }}"
+    alt="{{ p['name'] }}"
+    style="max-width: 180px; max-height: 180px; object-fit: contain;"
+  >
+  {% endif %}
+
+  <label>
+    Mô tả
+    <textarea name="description">{{ form_data.get('description', p['description'] if p else '') }}</textarea>
+  </label>
+
   <button type="submit">Lưu sản phẩm</button>
 </form>
 {% endblock %}
