@@ -4,3 +4,4 @@ __pycache__/
 .ruff_cache/
 shop.db
 uploads/
+shop.db.bak

@@ -1,6 +1,8 @@
+```html
 {% extends "base.html" %}
 {% block body %}
 <h1>Giỏ hàng</h1>
+
 {% if items %}
 <div class="scroll">
   <table>
@@ -9,8 +11,10 @@
       <td>{{ p.name }}</td>
       <td>{{ p.price|vnd }}</td>
       <td>
-        <form method="post" action="{{ url_for('update_cart', pid=p.id) }}">{{ csrf() }}
-          <input type="number" name="qty" value="{{ qty }}" min="0" max="{{ p.stock }}" aria-label="Số lượng">
+        <form method="post" action="{{ url_for('update_cart', pid=p.id) }}">
+          {{ csrf() }}
+          <input type="number" name="qty" value="{{ qty }}" min="0"
+                 max="{{ p.stock }}" aria-label="Số lượng">
           <button class="link">Cập nhật</button>
         </form>
       </td>
@@ -19,22 +23,47 @@
     {% endfor %}
   </table>
 </div>
+
 <form method="post" action="{{ url_for('clear_cart') }}"
       onsubmit="return confirm('Bạn có chắc chắn muốn xoá toàn bộ giỏ hàng?');">
-    {{ csrf() }}
-    <button type="submit" class="danger">
-        Xoá hết giỏ hàng
-    </button>
+  {{ csrf() }}
+  <button type="submit" class="danger">Xoá hết giỏ hàng</button>
 </form>
-<p>Tổng cộng: <span class="price">{{ total|vnd }}</span></p>
+
 <p>Đặt số lượng 0 để bỏ sản phẩm.</p>
+
+<h3>Mã giảm giá</h3>
+<form method="post" action="{{ url_for('apply_coupon') }}">
+  {{ csrf() }}
+  <input
+    type="text"
+    name="code"
+    placeholder="Nhập mã giảm giá"
+    value="{{ coupon['code'] if coupon else '' }}"
+  >
+  <button type="submit">Áp dụng</button>
+</form>
+
+<div class="cart-summary">
+  <p>Tạm tính: <span class="price">{{ total|vnd }}</span></p>
+  <p>Giảm giá: <span class="price">-{{ discount|vnd }}</span></p>
+  <p>Tổng thanh toán: <span class="price">{{ final_total|vnd }}</span></p>
+</div>
+
 {% if g.user %}
-<form class="stack" method="post" action="{{ url_for('checkout') }}">{{ csrf() }}
+<form class="stack" method="post" action="{{ url_for('checkout') }}">
+  {{ csrf() }}
   <input name="name" placeholder="Họ tên" required>
   <input name="phone" type="tel" placeholder="Số điện thoại" required>
   <textarea name="address" placeholder="Địa chỉ giao hàng" required></textarea>
   <button>Đặt hàng (trả tiền khi nhận)</button>
 </form>
-{% else %}<p><a href="{{ url_for('auth', mode='login') }}">Đăng nhập</a> để đặt hàng.</p>{% endif %}
-{% else %}<p>Giỏ hàng đang trống. <a href="/">Chọn sản phẩm</a></p>{% endif %}
+{% else %}
+<p><a href="{{ url_for('auth', mode='login') }}">Đăng nhập</a> để đặt hàng.</p>
+{% endif %}
+
+{% else %}
+<p>Giỏ hàng đang trống. <a href="/">Chọn sản phẩm</a></p>
+{% endif %}
 {% endblock %}
+```

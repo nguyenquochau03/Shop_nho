@@ -2,22 +2,13 @@ import os
 import re
 import secrets
 import sqlite3
+from datetime import date
 from functools import wraps
 from pathlib import Path
 
 import click
-from flask import (
-    Flask,
-    abort,
-    flash,
-    g,
-    redirect,
-    render_template,
-    request,
-    send_from_directory,
-    session,
-    url_for,
-)
+from flask import (Flask, abort, flash, g, redirect, render_template, request,
+    send_from_directory, session, url_for)
 from markupsafe import Markup
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -46,6 +37,17 @@ CREATE TABLE IF NOT EXISTS order_items(
   order_id INTEGER NOT NULL REFERENCES orders(id),
   product_id INTEGER NOT NULL REFERENCES products(id),
   qty INTEGER NOT NULL, price INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS coupons(
+  code TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK(kind IN ('percent', 'fixed')),
+  value INTEGER NOT NULL CHECK(value >= 0),
+  min_total INTEGER NOT NULL DEFAULT 0 CHECK(min_total >= 0),
+  max_uses INTEGER CHECK(max_uses IS NULL OR max_uses >= 0),
+  used INTEGER NOT NULL DEFAULT 0 CHECK(used >= 0),
+  expires TEXT,
+  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
+  CHECK(kind != 'percent' OR value <= 100)
+);
 """
 
 SEED = [
@@ -112,13 +114,33 @@ def close_db(_):
 
 def init_db():
     conn = sqlite3.connect(DB)
+
     with conn:
         conn.executescript(SCHEMA)
+
+        # Nâng cấp bảng orders của database cũ.
+        cot_orders = {
+            row[1] for row in conn.execute("PRAGMA table_info(orders)")
+        }
+
+        if "discount" not in cot_orders:
+            conn.execute(
+                "ALTER TABLE orders "
+                "ADD COLUMN discount INTEGER NOT NULL DEFAULT 0"
+            )
+
+        if "coupon_code" not in cot_orders:
+            conn.execute(
+                "ALTER TABLE orders ADD COLUMN coupon_code TEXT"
+            )
+
         if not conn.execute("SELECT 1 FROM products").fetchone():
             conn.executemany(
-                "INSERT INTO products(name,category,price,stock,description) VALUES(?,?,?,?,?)",
-                SEED,
+                "INSERT INTO products(name,category,price,stock,description) "
+                "VALUES(?,?,?,?,?)",
+                SEED
             )
+
     conn.close()
 
 
@@ -127,6 +149,59 @@ app.jinja_env.globals["csrf"] = lambda: Markup(
     f'<input type="hidden" name="csrf" value="{session["csrf"]}">'
 )
 
+def tinh_giam_gia(kieu, gia_tri, tong):
+    if kieu == "percent":
+        giam = tong * gia_tri // 100
+    elif kieu == "fixed":
+        giam = gia_tri
+    else:
+        raise ValueError("Loại mã giảm giá không hợp lệ.")
+
+    return min(giam, tong)
+
+def kiem_tra_ma(code, tong, conn=None):
+    code = (code or "").strip().upper()
+    conn = conn or db()
+
+    ma = conn.execute(
+        "SELECT * FROM coupons WHERE code = ?", (code,)
+    ).fetchone()
+
+    if not ma:
+        return None, "Mã giảm giá không tồn tại."
+
+    if not ma["active"]:
+        return None, "Mã giảm giá đã bị tắt."
+
+    if ma["expires"] and ma["expires"] < date.today().isoformat():
+        return None, "Mã giảm giá đã hết hạn."
+
+    if ma["max_uses"] is not None and ma["used"] >= ma["max_uses"]:
+        return None, "Mã giảm giá đã hết lượt sử dụng."
+
+    if tong < ma["min_total"]:
+        return None, (
+            f"Đơn hàng cần tối thiểu {vnd(ma['min_total'])} để dùng mã."
+        )
+
+    return ma, None
+
+
+def thong_tin_giam_gia(tong):
+    """Tính giảm giá lại từ database, không lấy số tiền từ session."""
+    code = session.get("coupon")
+
+    if not code:
+        return None, 0
+
+    ma, ly_do = kiem_tra_ma(code, tong)
+
+    if not ma:
+        session.pop("coupon", None)
+        flash(ly_do, "danger")
+        return None, 0
+
+    return ma, tinh_giam_gia(ma["kind"], ma["value"], tong)
 
 @app.template_filter("vnd")
 def vnd(n):
@@ -253,8 +328,16 @@ def product(pid):
 @app.route("/cart")
 def cart():
     items, total = cart_items()
-    return render_template("cart.html", items=items, total=total)
+    ma, discount = thong_tin_giam_gia(total)
 
+    return render_template(
+        "cart.html",
+        items=items,
+        total=total,
+        coupon=ma,
+        discount=discount,
+        final_total=total - discount,
+    )
 
 @app.post("/cart/<int:pid>")
 def update_cart(pid):
@@ -279,36 +362,127 @@ def clear_cart():
     flash("Đã xoá toàn bộ giỏ hàng.", "success")
     return redirect(url_for("cart"))
 
+@app.post("/cart/coupon")
+def apply_coupon():
+    code = request.form.get("code", "").strip().upper()
+
+    if not code:
+        session.pop("coupon", None)
+        flash("Vui lòng nhập mã giảm giá.", "danger")
+        return redirect(url_for("cart"))
+
+    _, tong = cart_items()
+    ma, ly_do = kiem_tra_ma(code, tong)
+
+    if not ma:
+        session.pop("coupon", None)
+        flash(ly_do, "danger")
+    else:
+        session["coupon"] = ma["code"]
+        flash(f"Đã áp dụng mã {ma['code']}.", "success")
+
+    return redirect(url_for("cart"))
 
 @app.post("/checkout")
 @login_required
 def checkout():
     items, total = cart_items()
-    info = [request.form.get(k, "").strip() for k in ("name", "phone", "address")]
+    info = [
+        request.form.get(k, "").strip()
+        for k in ("name", "phone", "address")
+    ]
+
     if not items or not all(info):
         flash("Giỏ hàng trống hoặc thiếu thông tin giao hàng.")
         return redirect(url_for("cart"))
+
+    code = session.get("coupon")
+    discount = 0
+    coupon_code = None
     conn = db()
+
     try:
-        with conn:  # một transaction: lỗi thì rollback toàn bộ
+        with conn:
+            # Kiểm tra mã lại ngay lúc đặt hàng.
+            if code:
+                ma, ly_do = kiem_tra_ma(code, total, conn)
+
+                if not ma:
+                    raise LoiMaGiamGia(f"Mã giảm giá không hợp lệ: {ly_do}")
+
+                discount = tinh_giam_gia(
+                    ma["kind"], ma["value"], total
+                )
+                coupon_code = ma["code"]
+
+                # Chỉ một khách có thể lấy lượt cuối cùng.
+                cur = conn.execute(
+                    """
+                    UPDATE coupons
+                    SET used = used + 1
+                    WHERE code = ?
+                      AND active = 1
+                      AND (max_uses IS NULL OR used < max_uses)
+                      AND (expires IS NULL OR expires >= ?)
+                    """,
+                    (coupon_code, date.today().isoformat())
+                )
+
+                if cur.rowcount != 1:
+                    raise LoiMaGiamGia("Mã giảm giá vừa hết lượt sử dụng. Vui lòng kiểm tra lại.")
+
+            final_total = total - discount
+
             oid = conn.execute(
-                "INSERT INTO orders(user_id,name,phone,address,total) VALUES(?,?,?,?,?)",
-                (g.user["id"], *info, total),
+                """
+                INSERT INTO orders(
+                    user_id, name, phone, address,
+                    total, discount, coupon_code
+                )
+                VALUES(?,?,?,?,?,?,?)
+                """,
+                (
+                    g.user["id"],
+                    *info,
+                    final_total,
+                    discount,
+                    coupon_code,
+                )
             ).lastrowid
+
             for p, qty in items:
                 cur = conn.execute(
-                    "UPDATE products SET stock=stock-? WHERE id=? AND stock>=?", (qty, p["id"], qty)
+                    """
+                    UPDATE products
+                    SET stock = stock - ?
+                    WHERE id = ? AND stock >= ?
+                    """,
+                    (qty, p["id"], qty)
                 )
-                if cur.rowcount == 0:
-                    raise ValueError(p["name"])
+
+                if cur.rowcount != 1:
+                    raise ValueError(
+                        f"Sản phẩm {p['name']} không đủ hàng."
+                    )
+
                 conn.execute(
-                    "INSERT INTO order_items VALUES(?,?,?,?)", (oid, p["id"], qty, p["price"])
+                    "INSERT INTO order_items VALUES(?,?,?,?)",
+                    (oid, p["id"], qty, p["price"])
                 )
-    except ValueError as e:
-        flash(f"Sản phẩm “{e}” không đủ hàng.")
+
+    except LoiMaGiamGia as e:
+        session.pop("coupon", None)
+        flash(str(e), "danger")
         return redirect(url_for("cart"))
+
+    except ValueError as e:
+        flash(str(e), "danger")
+        return redirect(url_for("cart"))
+
     session.pop("cart", None)
-    flash("Đặt hàng thành công!")
+    session.pop("coupon", None)
+
+    flash("Đặt hàng thành công!", "success")
     return redirect(url_for("orders"))
 
 
@@ -388,33 +562,69 @@ def orders():
 @login_required
 def cancel_order(oid):
     conn = db()
+
     try:
         with conn:
+            don = conn.execute(
+                """
+                SELECT coupon_code FROM orders
+                WHERE id = ?
+                  AND status = 'Chờ xử lý'
+                  AND (user_id = ? OR ? = 1)
+                """,
+                (oid, g.user["id"], g.user["is_admin"])
+            ).fetchone()
+
+            if not don:
+                raise ValueError("Không thể hủy đơn hàng này.")
+
             cur = conn.execute(
-                "UPDATE orders SET status='Đã hủy' "
-                "WHERE id=? AND status='Chờ xử lý' AND (user_id=? OR ?=1)",
-                (oid, g.user["id"], g.user["is_admin"]),
+                """
+                UPDATE orders SET status = 'Đã hủy'
+                WHERE id = ? AND status = 'Chờ xử lý'
+                  AND (user_id = ? OR ? = 1)
+                """,
+                (oid, g.user["id"], g.user["is_admin"])
             )
+
             if cur.rowcount != 1:
-                raise ValueError("không hủy được")
+                raise ValueError("Không thể hủy đơn hàng này.")
 
             lines = conn.execute(
-                "SELECT product_id, qty FROM order_items WHERE order_id=?", (oid,)
+                """
+                SELECT product_id, qty
+                FROM order_items WHERE order_id = ?
+                """,
+                (oid,)
             ).fetchall()
+
             for line in lines:
                 conn.execute(
-                    "UPDATE products SET stock=stock+? WHERE id=?",
-                    (line["qty"], line["product_id"]),
+                    "UPDATE products SET stock = stock + ? WHERE id = ?",
+                    (line["qty"], line["product_id"])
                 )
-    except ValueError:
-        flash("Không thể hủy đơn hàng này.")
+
+            if don["coupon_code"]:
+                conn.execute(
+                    """
+                    UPDATE coupons
+                    SET used = used - 1
+                    WHERE code = ? AND used > 0
+                    """,
+                    (don["coupon_code"],)
+                )
+
+    except ValueError as e:
+        flash(str(e), "danger")
     else:
         flash(
-            "Đã hủy đơn hàng và hoàn lại số lượng vào kho."
-            if g.user["is_admin"]
-            else "Đã hủy đơn hàng."
+            "Đã hủy đơn hàng và hoàn lại số lượng vào kho.",
+            "success"
         )
-    return redirect(url_for("admin" if g.user["is_admin"] else "orders"))
+
+    return redirect(
+        url_for("admin" if g.user["is_admin"] else "orders")
+    )
 
 
 @app.route("/uploads/<name>")
@@ -575,6 +785,60 @@ def create_admin(email, password):
         )
     click.echo("Đã tạo tài khoản quản trị.")
 
+
+@app.cli.command("create-coupon")
+@click.argument("code")
+@click.argument("kind", type=click.Choice(["percent", "fixed"]))
+@click.argument("value", type=int)
+@click.option("--min", "min_total", type=click.IntRange(min=0), default=0)
+@click.option("--max-uses", type=click.IntRange(min=1), default=None)
+@click.option("--expires", default=None)
+def create_coupon(code, kind, value, min_total, max_uses, expires):
+    code = code.strip().upper()
+
+    if not code:
+        raise click.BadParameter("Mã không được để trống.")
+
+    if value < 0:
+        raise click.BadParameter("Giá trị giảm không được âm.")
+
+    if kind == "percent" and value > 100:
+        raise click.BadParameter("Phần trăm giảm không được vượt quá 100.")
+
+    if expires:
+        try:
+            expires = date.fromisoformat(expires).isoformat()
+        except ValueError:
+            raise click.BadParameter("Ngày hết hạn phải có dạng YYYY-MM-DD.")
+
+    try:
+        with db() as conn:
+            conn.execute(
+                """
+                INSERT INTO coupons(
+                    code, kind, value, min_total, max_uses
+                )
+                VALUES(?,?,?,?,?)
+                """,
+                (code, kind, value, min_total, max_uses)
+            )
+
+            if expires:
+                conn.execute(
+                    "UPDATE coupons SET expires = ? WHERE code = ?",
+                    (expires, code)
+                )
+
+    except sqlite3.IntegrityError:
+        raise click.ClickException(
+            "Mã đã tồn tại hoặc dữ liệu không hợp lệ."
+        )
+
+    click.echo(f"Đã tạo mã giảm giá {code}.")
+
+#=========Helper============
+class LoiMaGiamGia(ValueError):
+    """Lỗi do mã giảm giá, khác với lỗi nghiệp vụ khác."""
 
 if __name__ == "__main__":
     app.run()
