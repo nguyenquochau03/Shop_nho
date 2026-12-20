@@ -1,0 +1,111 @@
+
+{% extends "base.html" %}
+{% block body %}
+<h1>Thống kê doanh thu</h1>
+
+<nav class="row" style="gap: 10px; margin-bottom: 20px;">
+  <a href="{{ url_for('admin_stats', days=7) }}"
+     {% if days == 7 %}aria-current="page"{% endif %}>
+    7 ngày
+  </a>
+  <a href="{{ url_for('admin_stats', days=30) }}"
+     {% if days == 30 %}aria-current="page"{% endif %}>
+    30 ngày
+  </a>
+  <a href="{{ url_for('admin_stats', days=90) }}"
+     {% if days == 90 %}aria-current="page"{% endif %}>
+    90 ngày
+  </a>
+</nav>
+
+<p>Đang xem thống kê trong <strong>{{ days }} ngày gần nhất</strong>.</p>
+
+<div class="grid">
+  <section class="card">
+    <h3>Doanh thu</h3>
+    <strong>{{ stats.doanh_thu|vnd }}</strong>
+  </section>
+
+  <section class="card">
+    <h3>Số đơn hàng</h3>
+    <strong>{{ stats.so_don }}</strong>
+  </section>
+
+  <section class="card">
+    <h3>Giá trị đơn trung bình</h3>
+    <strong>{{ stats.trung_binh|vnd }}</strong>
+  </section>
+
+  <section class="card">
+    <h3>Tổng giảm giá</h3>
+    <strong>{{ stats.giam_gia|vnd }}</strong>
+  </section>
+</div>
+
+<h2>Doanh thu theo ngày</h2>
+
+{% set max_revenue = namespace(value=1) %}
+{% for ngay, doanh_thu, so_don in stats.theo_ngay %}
+  {% if doanh_thu > max_revenue.value %}
+    {% set max_revenue.value = doanh_thu %}
+  {% endif %}
+{% endfor %}
+
+<div class="stack">
+  {% for ngay, doanh_thu, so_don in stats.theo_ngay %}
+    <div>
+      <div class="row" style="justify-content: space-between; gap: 12px;">
+        <strong>{{ ngay }}</strong>
+        <span>{{ doanh_thu|vnd }} · {{ so_don }} đơn</span>
+      </div>
+
+      <div
+        role="img"
+        aria-label="Doanh thu {{ ngay }}: {{ doanh_thu|vnd }}"
+        style="background: #e5e7eb; height: 12px; border-radius: 6px; overflow: hidden; margin-top: 6px;"
+      >
+        <div
+          style="height: 12px; width: {{ doanh_thu * 100 // max_revenue.value }}%; background: var(--accent); border-radius: 6px;"
+        ></div>
+      </div>
+    </div>
+  {% else %}
+    <p>Chưa có dữ liệu thống kê.</p>
+  {% endfor %}
+</div>
+
+<h2>Top 5 sản phẩm bán chạy</h2>
+
+<div class="scroll">
+  <table>
+    <thead>
+      <tr>
+        <th>Sản phẩm</th>
+        <th style="text-align: right;">Số lượng bán</th>
+        <th style="text-align: right;">Doanh thu sản phẩm</th>
+      </tr>
+    </thead>
+
+    <tbody>
+      {% for ten, so_luong, doanh_thu_sp in stats.ban_chay %}
+        <tr>
+          <td>{{ ten }}</td>
+          <td style="text-align: right;">{{ so_luong }}</td>
+          <td style="text-align: right;">{{ doanh_thu_sp|vnd }}</td>
+        </tr>
+      {% else %}
+        <tr>
+          <td colspan="3" style="text-align: center;">
+            Chưa có dữ liệu bán hàng.
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<p class="muted">
+  Doanh thu sản phẩm được tính theo giá tại thời điểm mua,
+  chưa phân bổ mã giảm giá cấp đơn hàng.
+</p>
+{% endblock %}

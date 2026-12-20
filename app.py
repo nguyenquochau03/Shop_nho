@@ -2,7 +2,7 @@ import os
 import re
 import secrets
 import sqlite3
-from datetime import date
+from datetime import date, timedelta
 from functools import wraps
 from pathlib import Path
 
@@ -30,6 +30,10 @@ app.config.update(
 DB = Path(__file__).with_name("shop.db")
 STATUSES = ["Chờ xử lý", "Đang giao", "Hoàn tất"]
 
+DIEU_KIEN_THONG_KE = """
+    o.status != 'Đã hủy'
+    AND date(o.created) BETWEEN ? AND ?
+"""
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
@@ -388,6 +392,90 @@ def fetch_orders(where="", args=()):
         )
         for o in rows
     ]
+
+
+def thong_ke(conn, so_ngay):
+    hom_nay = date.today()
+    khoang = (
+        (hom_nay - timedelta(days=so_ngay - 1)).isoformat(),
+        hom_nay.isoformat(),
+    )
+
+    # Tổng doanh thu, số đơn và giảm giá
+    tong = conn.execute(
+        f"""
+        SELECT
+            COALESCE(SUM(o.total), 0) AS doanh_thu,
+            COUNT(*) AS so_don,
+            COALESCE(SUM(o.discount), 0) AS giam_gia
+        FROM orders o
+        WHERE {DIEU_KIEN_THONG_KE}
+        """,
+        khoang,
+    ).fetchone()
+
+    doanh_thu = tong["doanh_thu"]
+    so_don = tong["so_don"]
+    giam_gia = tong["giam_gia"]
+    trung_binh = doanh_thu // so_don if so_don else 0
+
+    # Doanh thu và số đơn theo ngày
+    rows = conn.execute(
+        f"""
+        SELECT
+            date(o.created) AS ngay,
+            COALESCE(SUM(o.total), 0) AS doanh_thu,
+            COUNT(*) AS so_don
+        FROM orders o
+        WHERE {DIEU_KIEN_THONG_KE}
+        GROUP BY date(o.created)
+        """,
+        khoang,
+    ).fetchall()
+
+    du_lieu_ngay = {row["ngay"]: (row["doanh_thu"], row["so_don"]) for row in rows}
+
+    # Bổ sung những ngày không có đơn hàng
+    theo_ngay = []
+
+    for i in range(so_ngay - 1, -1, -1):
+        ngay_iso = (hom_nay - timedelta(days=i)).isoformat()
+        doanh_thu_ngay, so_don_ngay = du_lieu_ngay.get(ngay_iso, (0, 0))
+        theo_ngay.append((ngay_iso, doanh_thu_ngay, so_don_ngay))
+
+    # Top 5 sản phẩm bán chạy
+    ban_chay = conn.execute(
+        f"""
+        SELECT
+            p.name AS ten,
+            SUM(oi.qty) AS so_luong,
+            SUM(oi.qty * oi.price) AS doanh_thu_san_pham
+        FROM order_items oi
+        JOIN orders o ON o.id = oi.order_id
+        JOIN products p ON p.id = oi.product_id
+        WHERE {DIEU_KIEN_THONG_KE}
+        GROUP BY p.id, p.name
+        ORDER BY so_luong DESC, p.name ASC
+        LIMIT 5
+        """,
+        khoang,
+    ).fetchall()
+
+    return {
+        "doanh_thu": doanh_thu,
+        "so_don": so_don,
+        "trung_binh": trung_binh,
+        "giam_gia": giam_gia,
+        "theo_ngay": theo_ngay,
+        "ban_chay": [
+            (
+                row["ten"],
+                row["so_luong"],
+                row["doanh_thu_san_pham"],
+            )
+            for row in ban_chay
+        ],
+    }
 
 
 @app.route("/")
@@ -960,6 +1048,23 @@ def order_status(oid):
         with db() as conn:
             conn.execute("UPDATE orders SET status=? WHERE id=?", (status, oid))
     return redirect(url_for("admin"))
+
+
+@app.get("/admin/stats")
+@admin_required
+def admin_stats():
+    days = request.args.get("days", 30, type=int)
+
+    if days not in (7, 30, 90):
+        days = 30
+
+    stats = thong_ke(db(), days)
+
+    return render_template(
+        "stats.html",
+        stats=stats,
+        days=days,
+    )
 
 
 @app.cli.command("create-admin")
