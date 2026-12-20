@@ -41,6 +41,16 @@
     </div>
 
     <h3>{{ p.name }}</h3>
+
+    <div class="rating">
+      {% if p.n_reviews > 0 %}
+        ⭐ {{ "%.1f"|format(p.avg_rating) }}/5
+        ({{ p.n_reviews }} đánh giá)
+      {% else %}
+        <span>Chưa có đánh giá</span>
+      {% endif %}
+    </div>
+
     <span class="price">{{ p.price|vnd }}</span>
 
     {% if p.stock == 0 %}

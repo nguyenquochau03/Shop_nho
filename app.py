@@ -30,35 +30,49 @@ app.config.update(
 DB = Path(__file__).with_name("shop.db")
 STATUSES = ["Chờ xử lý", "Đang giao", "Hoàn tất"]
 
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
-  id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL,
-  password TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0);
+    id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL,
+    password TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0);
+
 CREATE TABLE IF NOT EXISTS products(
-  id INTEGER PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL,
-  price INTEGER NOT NULL CHECK(price >= 0), stock INTEGER NOT NULL CHECK(stock >= 0),
-  image TEXT DEFAULT '', description TEXT DEFAULT '', active INTEGER NOT NULL DEFAULT 1);
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, category TEXT NOT NULL,
+    price INTEGER NOT NULL CHECK(price >= 0), stock INTEGER NOT NULL CHECK(stock >= 0),
+    image TEXT DEFAULT '', description TEXT DEFAULT '', active INTEGER NOT NULL DEFAULT 1);
+
 CREATE TABLE IF NOT EXISTS orders(
-  id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
-  name TEXT NOT NULL, phone TEXT NOT NULL, address TEXT NOT NULL,
-  total INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'Chờ xử lý',
-  created TEXT NOT NULL DEFAULT (datetime('now','localtime')));
+    id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
+    name TEXT NOT NULL, phone TEXT NOT NULL, address TEXT NOT NULL,
+    total INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'Chờ xử lý',
+    created TEXT NOT NULL DEFAULT (datetime('now','localtime')));
+
 CREATE TABLE IF NOT EXISTS order_items(
-  order_id INTEGER NOT NULL REFERENCES orders(id),
-  product_id INTEGER NOT NULL REFERENCES products(id),
-  qty INTEGER NOT NULL, price INTEGER NOT NULL);
+    order_id INTEGER NOT NULL REFERENCES orders(id),
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    qty INTEGER NOT NULL, price INTEGER NOT NULL);
+
 CREATE TABLE IF NOT EXISTS coupons(
-  code TEXT PRIMARY KEY,
-  kind TEXT NOT NULL CHECK(kind IN ('percent', 'fixed')),
-  value INTEGER NOT NULL CHECK(value >= 0),
-  min_total INTEGER NOT NULL DEFAULT 0 CHECK(min_total >= 0),
-  max_uses INTEGER CHECK(max_uses IS NULL OR max_uses >= 0),
-  used INTEGER NOT NULL DEFAULT 0 CHECK(used >= 0),
-  expires TEXT,
-  active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
-  CHECK(kind != 'percent' OR value <= 100)
-);
+    code TEXT PRIMARY KEY,
+    kind TEXT NOT NULL CHECK(kind IN ('percent', 'fixed')),
+    value INTEGER NOT NULL CHECK(value >= 0),
+    min_total INTEGER NOT NULL DEFAULT 0 CHECK(min_total >= 0),
+    max_uses INTEGER CHECK(max_uses IS NULL OR max_uses >= 0),
+    used INTEGER NOT NULL DEFAULT 0 CHECK(used >= 0),
+    expires TEXT,
+    active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0, 1)),
+    CHECK(kind != 'percent' OR value <= 100));
+
+CREATE TABLE IF NOT EXISTS reviews (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    product_id INTEGER NOT NULL REFERENCES products(id),
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+    comment TEXT NOT NULL DEFAULT '',
+    created TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+    UNIQUE(product_id, user_id));
 """
+
 
 SEED = [
     ("Áo thun cotton", "Thời trang", 149000, 50, "Cotton 100%, thoáng mát."),
@@ -128,6 +142,19 @@ def init_db():
     with conn:
         conn.executescript(SCHEMA)
 
+        # Tạo bảng đánh giá sản phẩm.
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id INTEGER NOT NULL REFERENCES products(id),
+                user_id INTEGER NOT NULL REFERENCES users(id),
+                rating INTEGER NOT NULL CHECK(rating BETWEEN 1 AND 5),
+                comment TEXT NOT NULL DEFAULT '',
+                created TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+                UNIQUE(product_id, user_id)
+            )
+        """)
+
         # Nâng cấp bảng orders của database cũ.
         cot_orders = {row[1] for row in conn.execute("PRAGMA table_info(orders)")}
 
@@ -139,7 +166,10 @@ def init_db():
 
         if not conn.execute("SELECT 1 FROM products").fetchone():
             conn.executemany(
-                "INSERT INTO products(name,category,price,stock,description) VALUES(?,?,?,?,?)",
+                """
+                INSERT INTO products(name,category,price,stock,description)
+                VALUES(?,?,?,?,?)
+                """,
                 SEED,
             )
 
@@ -209,6 +239,14 @@ def vnd(n):
     return f"{n:,}".replace(",", ".") + "₫"
 
 
+@app.template_filter("an_email")
+def an_email(email):
+    if not email:
+        return "***"
+
+    return email[:2] + "***"
+
+
 @app.before_request
 def load_user_and_check_csrf():
     session.setdefault("csrf", secrets.token_hex(16))
@@ -246,6 +284,87 @@ def get_product(pid):
     return row or abort(404)
 
 
+@app.post("/product/<int:pid>/review")
+@login_required
+def submit_review(pid):
+    # Kiểm tra sản phẩm có tồn tại và đang hoạt động
+    get_product(pid)
+
+    # Lấy và kiểm tra điểm đánh giá
+    raw_rating = request.form.get("rating", "").strip()
+
+    try:
+        rating = int(raw_rating)
+    except (TypeError, ValueError):
+        flash("Điểm đánh giá phải là số nguyên từ 1 đến 5.")
+        return redirect(url_for("product", pid=pid))
+
+    if not 1 <= rating <= 5:
+        flash("Điểm đánh giá phải từ 1 đến 5.")
+        return redirect(url_for("product", pid=pid))
+
+    # Lấy nhận xét
+    comment = request.form.get("comment", "").strip()
+
+    if len(comment) > 1000:
+        flash("Nhận xét không được vượt quá 1000 ký tự.")
+        return redirect(url_for("product", pid=pid))
+
+    if not da_nhan_hang(g.user["id"], pid):
+        flash("Bạn cần nhận hàng thành công mới được đánh giá.", "error")
+        return redirect(url_for("product", pid=pid))
+
+    # Một người chỉ có một đánh giá cho mỗi sản phẩm.
+    # Gửi lại sẽ cập nhật đánh giá cũ.
+    conn = db()
+
+    with conn:
+        conn.execute(
+            """
+            INSERT INTO reviews(product_id, user_id, rating, comment)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(product_id, user_id)
+            DO UPDATE SET
+                rating = excluded.rating,
+                comment = excluded.comment
+            """,
+            (pid, g.user["id"], rating, comment),
+        )
+
+    flash("Đánh giá sản phẩm thành công.")
+    return redirect(url_for("product", pid=pid))
+
+
+@app.post("/reviews/<int:rid>/delete")
+@login_required
+def delete_review(rid):
+    review = (
+        db()
+        .execute(
+            "SELECT id, user_id, product_id FROM reviews WHERE id = ?",
+            (rid,),
+        )
+        .fetchone()
+    )
+
+    if not review:
+        abort(404)
+
+    if review["user_id"] != g.user["id"] and not g.user["is_admin"]:
+        abort(403)
+
+    pid = review["product_id"]
+
+    db().execute(
+        "DELETE FROM reviews WHERE id = ?",
+        (rid,),
+    )
+    db().commit()
+
+    flash("Đã xóa đánh giá.", "success")
+    return redirect(url_for("product", pid=pid))
+
+
 def cart_items():
     items = []
     for pid, qty in session.get("cart", {}).items():
@@ -278,19 +397,44 @@ def index():
     sort = request.args.get("sort", "")
 
     order_by = {
-        "gia-tang": "price ASC, id DESC",
-        "gia-giam": "price DESC, id DESC",
-    }.get(sort, "id DESC")
+        "gia-tang": "products.price ASC, products.id DESC",
+        "gia-giam": "products.price DESC, products.id DESC",
+    }.get(sort, "products.id DESC")
 
-    sql, args = "SELECT * FROM products WHERE active=1", []
+    sql = """
+        SELECT products.*,
+               COALESCE(r.avg_rating, 0) AS avg_rating,
+               COALESCE(r.n_reviews, 0) AS n_reviews
+        FROM products
+        LEFT JOIN (
+            SELECT product_id,
+                   AVG(rating) AS avg_rating,
+                   COUNT(*) AS n_reviews
+            FROM reviews
+            GROUP BY product_id
+        ) r ON r.product_id = products.id
+        WHERE products.active = 1
+    """
+    args = []
+
     if q:
-        sql += " AND fold(name) LIKE ?"
+        sql += " AND fold(products.name) LIKE ?"
         args.append(f"%{q.casefold()}%")
+
     if cat:
-        sql += " AND category=?"
+        sql += " AND products.category = ?"
         args.append(cat)
 
-    total = db().execute(sql.replace("SELECT *", "SELECT COUNT(*)"), args).fetchone()[0]
+    # Đếm sản phẩm riêng, không cần JOIN bảng reviews
+    count_sql = "SELECT COUNT(*) FROM products WHERE active=1"
+
+    if q:
+        count_sql += " AND fold(name) LIKE ?"
+
+    if cat:
+        count_sql += " AND category=?"
+
+    total = db().execute(count_sql, args).fetchone()[0]
 
     per_page = 8
     total_pages = max(1, (total + per_page - 1) // per_page)
@@ -305,10 +449,15 @@ def index():
 
     products = (
         db()
-        .execute(f"{sql} ORDER BY {order_by} LIMIT ? OFFSET ?", (*args, per_page, offset))
+        .execute(
+            f"{sql} ORDER BY {order_by} LIMIT ? OFFSET ?",
+            (*args, per_page, offset),
+        )
         .fetchall()
     )
+
     cats = db().execute("SELECT DISTINCT category FROM products WHERE active=1").fetchall()
+
     return render_template(
         "index.html",
         products=products,
@@ -323,7 +472,56 @@ def index():
 
 @app.route("/product/<int:pid>")
 def product(pid):
-    return render_template("product.html", p=get_product(pid))
+    p = get_product(pid)
+
+    duoc_danh_gia = g.user is not None and da_nhan_hang(g.user["id"], pid)
+
+    reviews = (
+        db()
+        .execute(
+            """
+        SELECT r.*,
+               substr(
+                    u.email,
+                    1,
+                    CASE
+                        WHEN instr(u.email, '@') > 1
+                        THEN min(2, instr(u.email, '@') - 1)
+                        ELSE 1
+                    END
+                ) || '***' AS email_mask
+        FROM reviews r
+        JOIN users u ON u.id = r.user_id
+        WHERE r.product_id = ?
+        ORDER BY r.created DESC, r.id DESC
+        """,
+            (pid,),
+        )
+        .fetchall()
+    )
+
+    stats = (
+        db()
+        .execute(
+            """
+        SELECT AVG(rating) AS avg_rating,
+               COUNT(*) AS n_reviews
+        FROM reviews
+        WHERE product_id = ?
+        """,
+            (pid,),
+        )
+        .fetchone()
+    )
+
+    return render_template(
+        "product.html",
+        p=p,
+        duoc_danh_gia=duoc_danh_gia,
+        reviews=reviews,
+        avg_rating=stats["avg_rating"] or 0,
+        n_reviews=stats["n_reviews"],
+    )
 
 
 @app.route("/cart")
@@ -828,5 +1026,26 @@ class LoiMaGiamGia(ValueError):
     """Lỗi do mã giảm giá, khác với lỗi nghiệp vụ khác."""
 
 
+def da_nhan_hang(uid, pid):
+    return (
+        db()
+        .execute(
+            """
+        SELECT 1
+        FROM orders o
+        JOIN order_items i ON i.order_id = o.id
+        WHERE o.user_id = ?
+          AND i.product_id = ?
+          AND o.status = 'Hoàn tất'
+        LIMIT 1
+        """,
+            (uid, pid),
+        )
+        .fetchone()
+        is not None
+    )
+
+
+# =========Main============
 if __name__ == "__main__":
     app.run()

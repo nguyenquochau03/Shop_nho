@@ -230,3 +230,17 @@ td {
 .pagination span {
     font-weight: 600;
 }
+
+.reviews {
+    margin-top: 32px;
+}
+
+.review {
+    padding: 16px 0;
+    border-bottom: 1px solid var(--border, #ddd);
+}
+
+.review-comment {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+}
