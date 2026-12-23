@@ -5,3 +5,6 @@ __pycache__/
 shop.db
 uploads/
 shop.db.bak
+.env
+*.py[cod]
+.vscode/

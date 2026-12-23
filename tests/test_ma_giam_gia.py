@@ -15,7 +15,7 @@ def ngay(so_ngay):
 def them_ma(code="GIAM10", kieu="percent", gia_tri=10, **tuy_chon):
     cot = dict(min_total=0, max_uses=None, used=0, expires=None, active=1)
     cot.update(tuy_chon)
-    conn = sqlite3.connect(shop.DB)
+    conn = shop.db()
     with conn:
         conn.execute(
             "INSERT INTO coupons(code,kind,value,min_total,max_uses,used,expires,active) "
@@ -27,7 +27,6 @@ def them_ma(code="GIAM10", kieu="percent", gia_tri=10, **tuy_chon):
                 *[cot[k] for k in ("min_total", "max_uses", "used", "expires", "active")],
             ),
         )
-    conn.close()
 
 
 def gio_hang_200k(client):
@@ -108,10 +107,9 @@ def test_ma_het_luot_truoc_luc_dat_hang_thi_khong_tao_don(client):
     pid = gio_hang_200k(client)
     post(client, "/cart/coupon", code="GIAM10")
     # có người khác dùng mất lượt cuối cùng trước khi khách bấm đặt hàng
-    conn = sqlite3.connect(shop.DB)
+    conn = shop.db()
     with conn:
         conn.execute("UPDATE coupons SET used = 1")
-    conn.close()
 
     post(client, "/checkout", **GIAO_HANG)
 
@@ -133,7 +131,7 @@ def test_huy_don_hoan_lai_luot_dung_ma(client):
 
 
 # ---------- nâng cấp database cũ ----------
-def test_nang_cap_database_cu_them_cot_va_bang_moi(tmp_path, monkeypatch):
+def test_nang_cap_database_cu_them_cot_va_bang_moi(tmp_path):
     cu = tmp_path / "cu.db"
     conn = sqlite3.connect(cu)
     with conn:
@@ -153,11 +151,23 @@ def test_nang_cap_database_cu_them_cot_va_bang_moi(tmp_path, monkeypatch):
         )
     conn.close()
 
-    monkeypatch.setattr(shop, "DB", cu)
-    shop.init_db()
+    app = shop.create_app(
+        test_config={
+            "TESTING": True,
+            "DATABASE": cu,
+            "UPLOAD_DIR": tmp_path / "uploads",
+        }
+    )
 
-    cot = {r["name"] for r in db_query("PRAGMA table_info(orders)")}
-    assert {"discount", "coupon_code"} <= cot
-    don = db_query("SELECT total, discount FROM orders")[0]
-    assert (don["total"], don["discount"]) == (150000, 0)  # đơn cũ còn nguyên
-    assert db_query("SELECT COUNT(*) AS n FROM coupons")[0]["n"] == 0  # bảng mới đã có
+    with app.app_context():
+        shop.init_db()
+
+        conn = shop.db()
+        cot = {r["name"] for r in conn.execute("PRAGMA table_info(orders)")}
+        assert {"discount", "coupon_code"} <= cot
+
+        don = conn.execute("SELECT total, discount FROM orders").fetchone()
+        assert (don["total"], don["discount"]) == (150000, 0)
+
+        so_ma = conn.execute("SELECT COUNT(*) FROM coupons").fetchone()[0]
+        assert so_ma == 0

@@ -13,14 +13,14 @@
   <header>
     <a class="logo" href="/">Chợ Nhỏ</a>
     <nav>
-      <a href="{{ url_for('cart') }}">Giỏ hàng ({{ session.get('cart', {}).values()|sum }})</a>
+      <a href="{{ url_for('main.cart') }}">Giỏ hàng ({{ session.get('cart', {}).values()|sum }})</a>
       {% if g.user %}
-      <a href="{{ url_for('orders') }}">Đơn hàng</a>
-      <a href="{{ url_for('change_password') }}">Đổi mật khẩu</a>
-      {% if g.user.is_admin %}<a href="{{ url_for('admin') }}">Quản trị</a>{% endif %}
-      <form method="post" action="{{ url_for('logout') }}">{{ csrf() }}<button class="link">Đăng xuất</button></form>
+      <a href="{{ url_for('main.orders') }}">Đơn hàng</a>
+      <a href="{{ url_for('auth.change_password') }}">Đổi mật khẩu</a>
+      {% if g.user.is_admin %}<a href="{{ url_for('admin.admin') }}">Quản trị</a>{% endif %}
+      <form method="post" action="{{ url_for('auth.logout') }}">{{ csrf() }}<button class="link">Đăng xuất</button></form>
       {% else %}
-      <a href="{{ url_for('auth', mode='login') }}">Đăng nhập</a>
+      <a href="{{ url_for('auth.auth', mode='login') }}">Đăng nhập</a>
       {% endif %}
       
     </nav>

@@ -7,12 +7,9 @@ import app as shop
 
 
 def chay_sql(sql, args=()):
-    conn = sqlite3.connect(shop.DB)
-    try:
-        with conn:
-            conn.execute(sql, args)
-    finally:
-        conn.close()
+    conn = shop.db()
+    with conn:
+        conn.execute(sql, args)
 
 
 def mua_hang(client, pid, email="khach@example.com", trang_thai="Hoàn tất"):

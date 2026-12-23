@@ -1,5 +1,3 @@
-import sqlite3
-
 import app as shop
 
 MAT_KHAU = "matkhau123"
@@ -8,27 +6,23 @@ GIAO_HANG = dict(name="An", phone="0900000000", address="1 Lê Lợi")
 
 # ---------- hàm hỗ trợ ----------
 def db_query(sql, args=()):
-    conn = sqlite3.connect(shop.DB)
-    conn.row_factory = sqlite3.Row
-    rows = conn.execute(sql, args).fetchall()
-    conn.close()
-    return rows
+    conn = shop.db()
+    return conn.execute(sql, args).fetchall()
 
 
 def them_san_pham(ten="Sản phẩm thử", ton_kho=3, gia=100000):
-    conn = sqlite3.connect(shop.DB)
+    conn = shop.db()
     with conn:
         pid = conn.execute(
             "INSERT INTO products(name,category,price,stock) VALUES(?,?,?,?)",
             (ten, "Thử", gia, ton_kho),
         ).lastrowid
-    conn.close()
     return pid
 
 
 def post(client, url, **data):
     """Gửi POST kèm token CSRF hợp lệ, như một form thật."""
-    client.get("/")  # tạo session và token
+    client.get("/")
     with client.session_transaction() as s:
         data["csrf"] = s["csrf"]
     return client.post(url, data=data)
@@ -40,10 +34,9 @@ def dang_ky(client, email="khach@example.com"):
 
 def dang_ky_admin(client, email="admin@example.com"):
     dang_ky(client, email)
-    conn = sqlite3.connect(shop.DB)
+    conn = shop.db()
     with conn:
         conn.execute("UPDATE users SET is_admin=1 WHERE email=?", (email,))
-    conn.close()
 
 
 # ---------- test ----------
