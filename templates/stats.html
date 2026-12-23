@@ -4,15 +4,15 @@
 <h1>Thống kê doanh thu</h1>
 
 <nav class="row" style="gap: 10px; margin-bottom: 20px;">
-  <a href="{{ url_for('admin_stats', days=7) }}"
+  <a href="{{ url_for('admin.admin_stats', days=7) }}"
      {% if days == 7 %}aria-current="page"{% endif %}>
     7 ngày
   </a>
-  <a href="{{ url_for('admin_stats', days=30) }}"
+  <a href="{{ url_for('admin.admin_stats', days=30) }}"
      {% if days == 30 %}aria-current="page"{% endif %}>
     30 ngày
   </a>
-  <a href="{{ url_for('admin_stats', days=90) }}"
+  <a href="{{ url_for('admin.admin_stats', days=90) }}"
      {% if days == 90 %}aria-current="page"{% endif %}>
     90 ngày
   </a>

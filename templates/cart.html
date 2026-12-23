@@ -11,7 +11,7 @@
       <td>{{ p.name }}</td>
       <td>{{ p.price|vnd }}</td>
       <td>
-        <form method="post" action="{{ url_for('update_cart', pid=p.id) }}">
+        <form method="post" action="{{ url_for('main.update_cart', pid=p.id) }}">
           {{ csrf() }}
           <input type="number" name="qty" value="{{ qty }}" min="0"
                  max="{{ p.stock }}" aria-label="Số lượng">
@@ -24,7 +24,7 @@
   </table>
 </div>
 
-<form method="post" action="{{ url_for('clear_cart') }}"
+<form method="post" action="{{ url_for('main.clear_cart') }}"
       onsubmit="return confirm('Bạn có chắc chắn muốn xoá toàn bộ giỏ hàng?');">
   {{ csrf() }}
   <button type="submit" class="danger">Xoá hết giỏ hàng</button>
@@ -33,7 +33,7 @@
 <p>Đặt số lượng 0 để bỏ sản phẩm.</p>
 
 <h3>Mã giảm giá</h3>
-<form method="post" action="{{ url_for('apply_coupon') }}">
+<form method="post" action="{{ url_for('main.apply_coupon') }}">
   {{ csrf() }}
   <input
     type="text"
@@ -51,7 +51,7 @@
 </div>
 
 {% if g.user %}
-<form class="stack" method="post" action="{{ url_for('checkout') }}">
+<form class="stack" method="post" action="url_for('main.checkout')">
   {{ csrf() }}
   <input name="name" placeholder="Họ tên" required>
   <input name="phone" type="tel" placeholder="Số điện thoại" required>
@@ -59,7 +59,7 @@
   <button>Đặt hàng (trả tiền khi nhận)</button>
 </form>
 {% else %}
-<p><a href="{{ url_for('auth', mode='login') }}">Đăng nhập</a> để đặt hàng.</p>
+<p><a href="{{ url_for('auth.auth', mode='login') }}">Đăng nhập</a> để đặt hàng.</p>
 {% endif %}
 
 {% else %}

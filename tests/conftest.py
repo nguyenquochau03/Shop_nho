@@ -1,12 +1,32 @@
 import pytest
 
 import app as shop
+from config import TestingConfig
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(shop, "DB", tmp_path / "test.db")
-    monkeypatch.setattr(shop, "UPLOAD_DIR", tmp_path / "uploads", raising=False)
+def app(tmp_path):
+    db_path = tmp_path / "test.db"
+    upload_path = tmp_path / "uploads"
+
+    app = shop.create_app(
+        config_class=TestingConfig,
+        test_config={
+            "DATABASE": db_path,
+            "UPLOAD_DIR": upload_path,
+        },
+    )
+
+    app_context = app.app_context()
+    app_context.push()
+
     shop.init_db()
-    shop.app.config.update(TESTING=True)
-    return shop.app.test_client()
+
+    yield app
+
+    app_context.pop()
+
+
+@pytest.fixture
+def client(app):
+    return app.test_client()

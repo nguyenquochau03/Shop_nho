@@ -1,4 +1,3 @@
-import sqlite3
 from datetime import date, timedelta
 
 from test_shop import dang_ky, them_san_pham
@@ -7,12 +6,9 @@ import app as shop
 
 
 def ghi_sql(sql, args=()):
-    conn = sqlite3.connect(shop.DB)
-    try:
-        with conn:
-            return conn.execute(sql, args).lastrowid
-    finally:
-        conn.close()
+    conn = shop.db()
+    with conn:
+        return conn.execute(sql, args).lastrowid
 
 
 def tao_khach(email="khach@example.com"):
@@ -32,12 +28,8 @@ def them_don(uid, ngay_truoc, tong, trang_thai="Hoàn tất", giam=0, dong=()):
 
 
 def lay_thong_ke(so_ngay=30):
-    conn = sqlite3.connect(shop.DB)
-    conn.row_factory = sqlite3.Row
-    try:
-        return shop.thong_ke(conn, so_ngay)
-    finally:
-        conn.close()
+    conn = shop.db()
+    return shop.thong_ke(conn, so_ngay)
 
 
 def dang_ky_admin(client, email="admin@example.com"):

@@ -19,7 +19,7 @@
     <p>{{ p.description }}</p>
 
     {% if p.stock %}
-    <form method="post" action="{{ url_for('update_cart', pid=p.id) }}">
+    <form method="post" action="{{ url_for('main.update_cart', pid=p.id) }}">
       {{ csrf() }}
       <input type="hidden" name="mode" value="add">
       <input type="number" name="qty" value="1"
@@ -48,7 +48,7 @@
     <h3>Gửi đánh giá của bạn</h3>
 
     <form method="post"
-          action="{{ url_for('submit_review', pid=p.id) }}">
+          action="{{ url_for('main.submit_review', pid=p.id) }}">
       {{ csrf() }}
 
       <label for="rating">Số sao</label>
@@ -84,7 +84,7 @@
 
       {% if g.user and (g.user.id == r.user_id or g.user.is_admin) %}
         <form method="post"
-              action="{{ url_for('delete_review', rid=r.id) }}">
+              action="{{ url_for('main.delete_review', rid=r.id) }}">
           {{ csrf() }}
           <button type="submit"
                   onclick="return confirm('Bạn có chắc muốn xóa đánh giá này?')">

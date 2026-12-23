@@ -1,6 +1,5 @@
 import io
 import re
-import sqlite3
 import struct
 import zlib
 
@@ -23,10 +22,13 @@ def tao_png(r=255, g=0, b=0):
 
 def tao_admin(client, email="admin@example.com"):
     dang_ky(client, email)
-    conn = sqlite3.connect(shop.DB)
+    conn = shop.db()
     with conn:
         conn.execute("UPDATE users SET is_admin=1 WHERE email=?", (email,))
-    conn.close()
+
+
+def thu_muc_upload(client):
+    return client.application.config["UPLOAD_DIR"]
 
 
 def gui_san_pham(client, url="/admin/product/new", **thay_doi):
@@ -73,7 +75,7 @@ def test_ten_file_do_server_dat_khong_dung_ten_cua_nguoi_dung(client):
 
     duong_dan = san_pham()[0]["image"]
     assert re.fullmatch(r"/uploads/[0-9a-f]{32}\.png", duong_dan)
-    assert [f.name for f in shop.UPLOAD_DIR.iterdir()] == [duong_dan.split("/")[-1]]
+    assert [f.name for f in thu_muc_upload(client).iterdir()] == [duong_dan.split("/")[-1]]
 
 
 def test_tu_choi_file_khong_phai_anh_du_ten_la_jpg(client):
@@ -82,7 +84,7 @@ def test_tu_choi_file_khong_phai_anh_du_ten_la_jpg(client):
 
     assert resp.status_code in (200, 400)
     assert san_pham() == []
-    assert not shop.UPLOAD_DIR.exists() or list(shop.UPLOAD_DIR.iterdir()) == []
+    assert not thu_muc_upload(client).exists() or list(thu_muc_upload(client).iterdir()) == []
 
 
 def test_tu_choi_file_qua_lon(client):
@@ -99,7 +101,7 @@ def test_khach_khong_tai_anh_len_duoc(client):
     resp = gui_san_pham(client, image_file=anh(tao_png()))
 
     assert resp.status_code == 403
-    assert not shop.UPLOAD_DIR.exists() or list(shop.UPLOAD_DIR.iterdir()) == []
+    assert not thu_muc_upload(client).exists() or list(thu_muc_upload(client).iterdir()) == []
 
 
 def test_van_dung_duoc_url_anh_ben_ngoai(client):
@@ -124,5 +126,5 @@ def test_thay_anh_moi_thi_xoa_file_cu(client):
     moi = san_pham()[0]["image"].split("/")[-1]
 
     assert moi != ten_cu
-    assert not (shop.UPLOAD_DIR / ten_cu).exists()
-    assert (shop.UPLOAD_DIR / moi).exists()
+    assert not (thu_muc_upload(client) / ten_cu).exists()
+    assert (thu_muc_upload(client) / moi).exists()

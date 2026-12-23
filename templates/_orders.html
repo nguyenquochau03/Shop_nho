@@ -4,13 +4,13 @@
   <p>{% for i in lines %}{{ i.name }} × {{ i.qty }}{{ ', ' if not loop.last }}{% endfor %}</p>
   <small>{{ o.name }}, {{ o.phone }}, {{ o.address }}</small>
   {% if o.status == 'Chờ xử lý' %}
-  <form method="post" action="{{ url_for('cancel_order', oid=o.id) }}"
+  <form method="post" action="{{ url_for('main.cancel_order', oid=o.id) }}">
         onsubmit="return confirm('Bạn có chắc chắn muốn hủy đơn hàng này?');">{{ csrf() }}
     <button type="submit" class="danger">Hủy đơn hàng</button>
   </form>
   {% endif %}
   {% if statuses and o.status != 'Đã hủy' %}
-  <form method="post" action="{{ url_for('order_status', oid=o.id) }}">{{ csrf() }}
+  <form method="post" action="{{ url_for('admin.order_status', oid=o.id) }}">{{ csrf() }}
     <select name="status">{% for s in statuses %}<option {{ 'selected' if s == o.status }}>{{ s }}</option>{% endfor %}</select>
     <button>Lưu trạng thái</button>
   </form>
