@@ -1,15 +1,15 @@
 from flask import abort
 
-from database import db
+from extensions import db
+from models import Product
 
 
 def get_product(pid):
-    row = (
-        db()
-        .execute(
-            "SELECT * FROM products WHERE id=? AND active=1",
-            (pid,),
+    product = db.session.scalar(
+        db.select(Product).where(
+            Product.id == pid,
+            Product.active.is_(True),
         )
-        .fetchone()
     )
-    return row or abort(404)
+
+    return product or abort(404)

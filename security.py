@@ -3,7 +3,8 @@ from functools import wraps
 
 from flask import abort, flash, g, redirect, request, session, url_for
 
-from database import db
+from extensions import db
+from models import User
 
 
 def load_user_and_check_csrf():
@@ -16,7 +17,7 @@ def load_user_and_check_csrf():
         abort(400)
 
     uid = session.get("uid")
-    g.user = db().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone() if uid else None
+    g.user = db.session.get(User, uid) if uid else None
 
 
 def login_required(view):
@@ -33,7 +34,7 @@ def login_required(view):
 def admin_required(view):
     @wraps(view)
     def wrapper(*args, **kwargs):
-        if not g.user or not g.user["is_admin"]:
+        if not g.user or not g.user.is_admin:
             abort(403)
         return view(*args, **kwargs)
 

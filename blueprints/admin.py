@@ -1,3 +1,4 @@
+
 import re
 from pathlib import Path
 
@@ -12,7 +13,8 @@ from flask import (
 )
 
 from constants import STATUSES
-from database import db
+from extensions import db as orm_db
+from models import Order, Product
 from security import admin_required
 from services.orders import fetch_orders
 from services.products import get_product
@@ -25,7 +27,11 @@ admin_bp = Blueprint("admin", __name__)
 @admin_bp.route("/admin")
 @admin_required
 def admin():
-    products = db().execute("SELECT * FROM products WHERE active=1 ORDER BY id DESC").fetchall()
+    products = orm_db.session.scalars(
+        orm_db.select(Product)
+        .where(Product.active.is_(True))
+        .order_by(Product.id.desc())
+    ).all()
 
     return render_template(
         "admin.html",
@@ -62,43 +68,43 @@ def edit_product(pid=None):
                 flash(str(e), "danger")
                 return render_template("product_form.html", p=p, form_data=f), 400
 
-        values = (
-            name,
-            category,
-            max(f.get("price", 0, type=int), 0),
-            max(f.get("stock", 0, type=int), 0),
-            image,
-            f.get("description", "").strip(),
-        )
+        values = {
+            "name": name,
+            "category": category,
+            "price": max(f.get("price", 0, type=int), 0),
+            "stock": max(f.get("stock", 0, type=int), 0),
+            "image": image,
+            "description": f.get("description", "").strip(),
+        }
 
-        anh_cu = p["image"] if p else ""
+        anh_cu = p.image if p else ""
 
         try:
-            with db() as conn:
-                if p:
-                    conn.execute(
-                        "UPDATE products SET name=?,category=?,price=?,stock=?,"
-                        "image=?,description=? WHERE id=?",
-                        (*values, pid),
-                    )
-                else:
-                    conn.execute(
-                        "INSERT INTO products(name,category,price,stock,image,"
-                        "description) VALUES(?,?,?,?,?,?)",
-                        values,
-                    )
+            if p:
+                for key, value in values.items():
+                    setattr(p, key, value)
+            else:
+                orm_db.session.add(Product(**values))
+
+            orm_db.session.commit()
         except Exception:
+            orm_db.session.rollback()
+
             if anh_moi:
-                (Path(current_app.config["UPLOAD_DIR"]) / Path(anh_moi).name).unlink(
-                    missing_ok=True
-                )
+                (
+                    Path(current_app.config["UPLOAD_DIR"])
+                    / Path(anh_moi).name
+                ).unlink(missing_ok=True)
+
             raise
 
         if anh_cu.startswith("/uploads/") and image != anh_cu:
             ten_cu = anh_cu.removeprefix("/uploads/")
 
             if re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|gif|webp)", ten_cu):
-                (Path(current_app.config["UPLOAD_DIR"]) / ten_cu).unlink(missing_ok=True)
+                (
+                    Path(current_app.config["UPLOAD_DIR"]) / ten_cu
+                ).unlink(missing_ok=True)
 
         flash(
             "Cập nhật sản phẩm thành công." if p else "Thêm sản phẩm thành công.",
@@ -112,7 +118,11 @@ def edit_product(pid=None):
 @admin_bp.route("/admin/hidden-products")
 @admin_required
 def hidden_products():
-    products = db().execute("SELECT * FROM products WHERE active=0 ORDER BY id DESC").fetchall()
+    products = orm_db.session.scalars(
+        orm_db.select(Product)
+        .where(Product.active.is_(False))
+        .order_by(Product.id.desc())
+    ).all()
 
     return render_template("hidden_products.html", products=products)
 
@@ -120,13 +130,16 @@ def hidden_products():
 @admin_bp.post("/admin/product/<int:pid>/restore")
 @admin_required
 def restore_product(pid):
-    with db() as conn:
-        cur = conn.execute(
-            "UPDATE products SET active=1 WHERE id=? AND active=0",
-            (pid,),
+    product = orm_db.session.scalar(
+        orm_db.select(Product).where(
+            Product.id == pid,
+            Product.active.is_(False),
         )
+    )
 
-    if cur.rowcount == 1:
+    if product:
+        product.active = True
+        orm_db.session.commit()
         flash("Đã khôi phục sản phẩm thành công.", "success")
     else:
         flash(
@@ -140,11 +153,11 @@ def restore_product(pid):
 @admin_bp.post("/admin/product/<int:pid>/delete")
 @admin_required
 def delete_product(pid):
-    with db() as conn:
-        conn.execute(
-            "UPDATE products SET active=0 WHERE id=?",
-            (pid,),
-        )
+    product = orm_db.session.get(Product, pid)
+
+    if product:
+        product.active = False
+        orm_db.session.commit()
 
     return redirect(url_for("admin.admin"))
 
@@ -155,11 +168,11 @@ def order_status(oid):
     status = request.form.get("status")
 
     if status in STATUSES:
-        with db() as conn:
-            conn.execute(
-                "UPDATE orders SET status=? WHERE id=?",
-                (status, oid),
-            )
+        order = orm_db.session.get(Order, oid)
+
+        if order:
+            order.status = status
+            orm_db.session.commit()
 
     return redirect(url_for("admin.admin"))
 
@@ -172,7 +185,7 @@ def admin_stats():
     if days not in (7, 30, 90):
         days = 30
 
-    stats = thong_ke(db(), days)
+    stats = thong_ke(days)
 
     return render_template(
         "stats.html",

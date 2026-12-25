@@ -1,5 +1,6 @@
 from flask import Flask
 
+import models  # noqa: F401
 from blueprints.admin import admin_bp
 from blueprints.auth import auth_bp
 from blueprints.main import main_bp
@@ -22,6 +23,16 @@ def create_app(config_class=None, test_config=None):
 
     if test_config:
         app.config.update(test_config)
+
+        if (
+            app.config.get("TESTING")
+            and "DATABASE" in test_config
+            and "SQLALCHEMY_DATABASE_URI" not in test_config
+        ):
+            database_path = str(app.config["DATABASE"]).replace("\\", "/")
+            app.config["SQLALCHEMY_DATABASE_URI"] = (
+                f"sqlite:///{database_path}"
+            )
 
     init_database(app)
     init_extensions(app)

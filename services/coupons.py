@@ -2,7 +2,8 @@ from datetime import date
 
 from flask import flash, session
 
-from database import db
+from extensions import db
+from models import Coupon
 from utils import vnd
 
 
@@ -21,29 +22,27 @@ def tinh_giam_gia(kieu, gia_tri, tong):
     return min(giam, tong)
 
 
-def kiem_tra_ma(code, tong, conn=None):
+def kiem_tra_ma(code, tong):
     code = (code or "").strip().upper()
-    conn = conn or db()
 
-    ma = conn.execute(
-        "SELECT * FROM coupons WHERE code = ?",
-        (code,),
-    ).fetchone()
+    ma = db.session.get(Coupon, code)
 
     if not ma:
         return None, "Mã giảm giá không tồn tại."
 
-    if not ma["active"]:
+    if not ma.active:
         return None, "Mã giảm giá đã bị tắt."
 
-    if ma["expires"] and ma["expires"] < date.today().isoformat():
+    if ma.expires and ma.expires < date.today().isoformat():
         return None, "Mã giảm giá đã hết hạn."
 
-    if ma["max_uses"] is not None and ma["used"] >= ma["max_uses"]:
+    if ma.max_uses is not None and ma.used >= ma.max_uses:
         return None, "Mã giảm giá đã hết lượt sử dụng."
 
-    if tong < ma["min_total"]:
-        return None, (f"Đơn hàng cần tối thiểu {vnd(ma['min_total'])} để dùng mã.")
+    if tong < ma.min_total:
+        return None, (
+            f"Đơn hàng cần tối thiểu {vnd(ma.min_total)} để dùng mã."
+        )
 
     return ma, None
 
@@ -62,4 +61,4 @@ def thong_tin_giam_gia(tong):
         flash(ly_do, "danger")
         return None, 0
 
-    return ma, tinh_giam_gia(ma["kind"], ma["value"], tong)
+    return ma, tinh_giam_gia(ma.kind, ma.value, tong)

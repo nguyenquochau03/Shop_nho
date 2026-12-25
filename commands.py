@@ -1,22 +1,43 @@
-import sqlite3
+
 from datetime import date
 
 import click
+from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash
 
-from database import db
+from extensions import db
+from models import Coupon, User
 
 
 @click.command("create-admin")
 @click.argument("email")
 @click.password_option()
 def create_admin(email, password):
-    with db() as conn:
-        conn.execute(
-            "INSERT INTO users(email,password,is_admin) VALUES(?,?,1) "
-            "ON CONFLICT(email) DO UPDATE SET password=excluded.password, is_admin=1",
-            (email.strip().lower(), generate_password_hash(password)),
+    email = email.strip().lower()
+
+    user = db.session.scalar(
+        db.select(User).where(User.email == email)
+    )
+
+    if user:
+        user.password = generate_password_hash(password)
+        user.is_admin = True
+    else:
+        user = User(
+            email=email,
+            password=generate_password_hash(password),
+            is_admin=True,
         )
+        db.session.add(user)
+
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        raise click.ClickException(
+            "Không thể tạo hoặc cập nhật tài khoản quản trị."
+        ) from None
+
     click.echo("Đã tạo tài khoản quản trị.")
 
 
@@ -43,28 +64,28 @@ def create_coupon(code, kind, value, min_total, max_uses, expires):
         try:
             expires = date.fromisoformat(expires).isoformat()
         except ValueError:
-            raise click.BadParameter("Ngày hết hạn phải có dạng YYYY-MM-DD.") from None
+            raise click.BadParameter(
+                "Ngày hết hạn phải có dạng YYYY-MM-DD."
+            ) from None
+
+    coupon = Coupon(
+        code=code,
+        kind=kind,
+        value=value,
+        min_total=min_total,
+        max_uses=max_uses,
+        expires=expires,
+    )
+
+    db.session.add(coupon)
 
     try:
-        with db() as conn:
-            conn.execute(
-                """
-                INSERT INTO coupons(
-                    code, kind, value, min_total, max_uses
-                )
-                VALUES(?,?,?,?,?)
-                """,
-                (code, kind, value, min_total, max_uses),
-            )
-
-            if expires:
-                conn.execute(
-                    "UPDATE coupons SET expires = ? WHERE code = ?",
-                    (expires, code),
-                )
-
-    except sqlite3.IntegrityError:
-        raise click.ClickException("Mã đã tồn tại hoặc dữ liệu không hợp lệ.") from None
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        raise click.ClickException(
+            "Mã đã tồn tại hoặc dữ liệu không hợp lệ."
+        ) from None
 
     click.echo(f"Đã tạo mã giảm giá {code}.")
 

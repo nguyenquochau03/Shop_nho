@@ -14,8 +14,10 @@ from flask import (
     session,
     url_for,
 )
+from sqlalchemy import func
 
-from database import db
+from extensions import db as orm_db
+from models import Coupon, Order, OrderItem, Product, Review, User
 from security import login_required
 from services.cart import cart_items
 from services.coupons import (
@@ -37,43 +39,23 @@ def index():
     sort = request.args.get("sort", "")
 
     order_by = {
-        "gia-tang": "products.price ASC, products.id DESC",
-        "gia-giam": "products.price DESC, products.id DESC",
-    }.get(sort, "products.id DESC")
+        "gia-tang": (Product.price.asc(), Product.id.desc()),
+        "gia-giam": (Product.price.desc(), Product.id.desc()),
+    }.get(sort, (Product.id.desc(),))
 
-    sql = """
-        SELECT products.*,
-               COALESCE(r.avg_rating, 0) AS avg_rating,
-               COALESCE(r.n_reviews, 0) AS n_reviews
-        FROM products
-        LEFT JOIN (
-            SELECT product_id,
-                   AVG(rating) AS avg_rating,
-                   COUNT(*) AS n_reviews
-            FROM reviews
-            GROUP BY product_id
-        ) r ON r.product_id = products.id
-        WHERE products.active = 1
-    """
-    args = []
+    dieu_kien = [Product.active.is_(True)]
 
     if q:
-        sql += " AND fold(products.name) LIKE ?"
-        args.append(f"%{q.casefold()}%")
+        dieu_kien.append(
+            func.fold(Product.name).like(f"%{q.casefold()}%")
+        )
 
     if cat:
-        sql += " AND products.category = ?"
-        args.append(cat)
+        dieu_kien.append(Product.category == cat)
 
-    count_sql = "SELECT COUNT(*) FROM products WHERE active=1"
-
-    if q:
-        count_sql += " AND fold(name) LIKE ?"
-
-    if cat:
-        count_sql += " AND category=?"
-
-    total = db().execute(count_sql, args).fetchone()[0]
+    total = orm_db.session.scalar(
+        orm_db.select(func.count(Product.id)).where(*dieu_kien)
+    )
 
     per_page = 8
     total_pages = max(1, (total + per_page - 1) // per_page)
@@ -86,16 +68,51 @@ def index():
     page = max(1, min(page, total_pages))
     offset = (page - 1) * per_page
 
-    products = (
-        db()
-        .execute(
-            f"{sql} ORDER BY {order_by} LIMIT ? OFFSET ?",
-            (*args, per_page, offset),
+    thong_ke_danh_gia = (
+        orm_db.select(
+            Review.product_id.label("product_id"),
+            func.avg(Review.rating).label("avg_rating"),
+            func.count(Review.id).label("n_reviews"),
         )
-        .fetchall()
+        .group_by(Review.product_id)
+        .subquery()
     )
 
-    cats = db().execute("SELECT DISTINCT category FROM products WHERE active=1").fetchall()
+    rows = orm_db.session.execute(
+        orm_db.select(
+            Product,
+            func.coalesce(thong_ke_danh_gia.c.avg_rating, 0).label(
+                "avg_rating"
+            ),
+            func.coalesce(thong_ke_danh_gia.c.n_reviews, 0).label(
+                "n_reviews"
+            ),
+        )
+        .outerjoin(
+            thong_ke_danh_gia,
+            thong_ke_danh_gia.c.product_id == Product.id,
+        )
+        .where(*dieu_kien)
+        .order_by(*order_by)
+        .limit(per_page)
+        .offset(offset)
+    ).all()
+
+    products = []
+
+    for product, avg_rating, n_reviews in rows:
+        product.avg_rating = avg_rating
+        product.n_reviews = n_reviews
+        products.append(product)
+
+    cats = orm_db.session.execute(
+        orm_db.select(Product.category)
+        .where(Product.active.is_(True))
+        .distinct()
+        .order_by(Product.category)
+    ).all()
+
+    cats = [{"category": row[0]} for row in cats]
 
     return render_template(
         "index.html",
@@ -113,53 +130,44 @@ def index():
 def product(pid):
     p = get_product(pid)
 
-    duoc_danh_gia = g.user is not None and da_nhan_hang(g.user["id"], pid)
-
-    reviews = (
-        db()
-        .execute(
-            """
-            SELECT r.*,
-                   substr(
-                        u.email,
-                        1,
-                        CASE
-                            WHEN instr(u.email, '@') > 1
-                            THEN min(2, instr(u.email, '@') - 1)
-                            ELSE 1
-                        END
-                    ) || '***' AS email_mask
-            FROM reviews r
-            JOIN users u ON u.id = r.user_id
-            WHERE r.product_id = ?
-            ORDER BY r.created DESC, r.id DESC
-            """,
-            (pid,),
-        )
-        .fetchall()
+    duoc_danh_gia = (
+        g.user is not None
+        and da_nhan_hang(g.user["id"], pid)
     )
 
-    stats = (
-        db()
-        .execute(
-            """
-            SELECT AVG(rating) AS avg_rating,
-                   COUNT(*) AS n_reviews
-            FROM reviews
-            WHERE product_id = ?
-            """,
-            (pid,),
+    reviews = orm_db.session.scalars(
+        orm_db.select(Review)
+        .join(User, User.id == Review.user_id)
+        .where(Review.product_id == pid)
+        .order_by(Review.created.desc(), Review.id.desc())
+    ).all()
+
+    for review in reviews:
+        email = review.user.email
+        vi_tri_at = email.find("@")
+
+        so_ky_tu = (
+            min(2, vi_tri_at)
+            if vi_tri_at > 1
+            else 1
         )
-        .fetchone()
-    )
+
+        review.email_mask = email[:so_ky_tu] + "***"
+
+    stats = orm_db.session.execute(
+        orm_db.select(
+            func.avg(Review.rating).label("avg_rating"),
+            func.count(Review.id).label("n_reviews"),
+        ).where(Review.product_id == pid)
+    ).one()
 
     return render_template(
         "product.html",
         p=p,
         duoc_danh_gia=duoc_danh_gia,
         reviews=reviews,
-        avg_rating=stats["avg_rating"] or 0,
-        n_reviews=stats["n_reviews"],
+        avg_rating=stats.avg_rating or 0,
+        n_reviews=stats.n_reviews,
     )
 
 
@@ -186,58 +194,54 @@ def submit_review(pid):
         flash("Nhận xét không được vượt quá 1000 ký tự.")
         return redirect(url_for("main.product", pid=pid))
 
-    if not da_nhan_hang(g.user["id"], pid):
+    uid = g.user["id"]
+
+    if not da_nhan_hang(uid, pid):
         flash("Bạn cần nhận hàng thành công mới được đánh giá.", "error")
         return redirect(url_for("main.product", pid=pid))
 
-    conn = db()
-
-    with conn:
-        conn.execute(
-            """
-            INSERT INTO reviews(product_id, user_id, rating, comment)
-            VALUES (?, ?, ?, ?)
-            ON CONFLICT(product_id, user_id)
-            DO UPDATE SET
-                rating = excluded.rating,
-                comment = excluded.comment
-            """,
-            (pid, g.user["id"], rating, comment),
+    review = orm_db.session.scalar(
+        orm_db.select(Review).where(
+            Review.product_id == pid,
+            Review.user_id == uid,
         )
+    )
+
+    if review:
+        review.rating = rating
+        review.comment = comment
+    else:
+        review = Review(
+            product_id=pid,
+            user_id=uid,
+            rating=rating,
+            comment=comment,
+        )
+        orm_db.session.add(review)
+
+    orm_db.session.commit()
 
     flash("Đánh giá sản phẩm thành công.")
     return redirect(url_for("main.product", pid=pid))
 
-
 @main_bp.post("/reviews/<int:rid>/delete")
 @login_required
 def delete_review(rid):
-    review = (
-        db()
-        .execute(
-            "SELECT id, user_id, product_id FROM reviews WHERE id = ?",
-            (rid,),
-        )
-        .fetchone()
-    )
+    review = orm_db.session.get(Review, rid)
 
     if not review:
         abort(404)
 
-    if review["user_id"] != g.user["id"] and not g.user["is_admin"]:
+    if review.user_id != g.user["id"] and not g.user["is_admin"]:
         abort(403)
 
-    pid = review["product_id"]
+    pid = review.product_id
 
-    db().execute(
-        "DELETE FROM reviews WHERE id = ?",
-        (rid,),
-    )
-    db().commit()
+    orm_db.session.delete(review)
+    orm_db.session.commit()
 
     flash("Đã xóa đánh giá.", "success")
     return redirect(url_for("main.product", pid=pid))
-
 
 @main_bp.route("/cart")
 def cart():
@@ -304,6 +308,7 @@ def apply_coupon():
     return redirect(url_for("main.cart"))
 
 
+
 @main_bp.post("/checkout")
 @login_required
 def checkout():
@@ -317,71 +322,84 @@ def checkout():
     code = session.get("coupon")
     discount = 0
     coupon_code = None
-    conn = db()
+
+    # cart_items() đã truy vấn ORM và mở transaction đọc; kết thúc nó
+    # trước khi bắt đầu transaction ghi đơn hàng.
+    orm_db.session.rollback()
 
     try:
-        with conn:
-            # Kiểm tra mã lại ngay lúc đặt hàng.
+        # Bắt đầu một transaction duy nhất cho toàn bộ đơn hàng.
+        with orm_db.session.begin():
             if code:
-                ma, ly_do = kiem_tra_ma(code, total, conn)
+                ma, ly_do = kiem_tra_ma(code, total)
 
                 if not ma:
-                    raise LoiMaGiamGia(f"Mã giảm giá không hợp lệ: {ly_do}")
+                    raise LoiMaGiamGia(
+                        f"Mã giảm giá không hợp lệ: {ly_do}"
+                    )
 
-                discount = tinh_giam_gia(ma["kind"], ma["value"], total)
-                coupon_code = ma["code"]
+                coupon_code = ma.code
+                discount = tinh_giam_gia(ma.kind, ma.value, total)
 
-                # Chỉ một khách có thể lấy lượt cuối cùng.
-                cur = conn.execute(
-                    """
-                    UPDATE coupons
-                    SET used = used + 1
-                    WHERE code = ?
-                      AND active = 1
-                      AND (max_uses IS NULL OR used < max_uses)
-                      AND (expires IS NULL OR expires >= ?)
-                    """,
-                    (coupon_code, date.today().isoformat()),
+                # UPDATE có điều kiện để tránh vượt quá giới hạn lượt dùng.
+                result = orm_db.session.execute(
+                    orm_db.update(type(ma))
+                    .where(
+                        type(ma).code == coupon_code,
+                        type(ma).active.is_(True),
+                        orm_db.or_(
+                            type(ma).max_uses.is_(None),
+                            type(ma).used < type(ma).max_uses,
+                        ),
+                        orm_db.or_(
+                            type(ma).expires.is_(None),
+                            type(ma).expires >= date.today().isoformat(),
+                        ),
+                    )
+                    .values(used=type(ma).used + 1)
                 )
 
-                if cur.rowcount != 1:
-                    raise LoiMaGiamGia("Mã giảm giá vừa hết lượt sử dụng. Vui lòng kiểm tra lại.")
+                if result.rowcount != 1:
+                    raise LoiMaGiamGia(
+                        "Mã giảm giá vừa hết lượt sử dụng. "
+                        "Vui lòng kiểm tra lại."
+                    )
 
-            final_total = total - discount
+            order = Order(
+                user_id=g.user.id,
+                name=info[0],
+                phone=info[1],
+                address=info[2],
+                total=total - discount,
+                discount=discount,
+                coupon_code=coupon_code,
+            )
 
-            oid = conn.execute(
-                """
-                INSERT INTO orders(
-                    user_id, name, phone, address,
-                    total, discount, coupon_code
-                )
-                VALUES(?,?,?,?,?,?,?)
-                """,
-                (
-                    g.user["id"],
-                    *info,
-                    final_total,
-                    discount,
-                    coupon_code,
-                ),
-            ).lastrowid
+            orm_db.session.add(order)
+            orm_db.session.flush()
 
-            for p, qty in items:
-                cur = conn.execute(
-                    """
-                    UPDATE products
-                    SET stock = stock - ?
-                    WHERE id = ? AND stock >= ?
-                    """,
-                    (qty, p["id"], qty),
+            for product, qty in items:
+                result = orm_db.session.execute(
+                    orm_db.update(Product)
+                    .where(
+                        Product.id == product.id,
+                        Product.stock >= qty,
+                    )
+                    .values(stock=Product.stock - qty)
                 )
 
-                if cur.rowcount != 1:
-                    raise ValueError(f"Sản phẩm {p['name']} không đủ hàng.")
+                if result.rowcount != 1:
+                    raise ValueError(
+                        f"Sản phẩm {product.name} không đủ hàng."
+                    )
 
-                conn.execute(
-                    "INSERT INTO order_items VALUES(?,?,?,?)",
-                    (oid, p["id"], qty, p["price"]),
+                orm_db.session.add(
+                    OrderItem(
+                        order_id=order.id,
+                        product_id=product.id,
+                        qty=qty,
+                        price=product.price,
+                    )
                 )
 
     except LoiMaGiamGia as e:
@@ -405,67 +423,79 @@ def checkout():
 def orders():
     return render_template(
         "orders.html",
-        orders=fetch_orders(
-            "WHERE user_id=?",
-            (g.user["id"],),
-        ),
+        orders=fetch_orders(user_id=g.user["id"]),
     )
+
 
 
 @main_bp.post("/orders/<int:oid>/cancel")
 @login_required
 def cancel_order(oid):
-    conn = db()
+    uid = g.user["id"]
+    is_admin = g.user["is_admin"]
+
+    # Kết thúc transaction đọc trước khi bắt đầu transaction ghi.
+    orm_db.session.rollback()
 
     try:
-        with conn:
-            don = conn.execute(
-                """
-                SELECT coupon_code FROM orders
-                WHERE id = ?
-                  AND status = 'Chờ xử lý'
-                  AND (user_id = ? OR ? = 1)
-                """,
-                (oid, g.user["id"], g.user["is_admin"]),
-            ).fetchone()
+        with orm_db.session.begin():
+            don = orm_db.session.scalar(
+                orm_db.select(Order).where(
+                    Order.id == oid,
+                    Order.status == "Chờ xử lý",
+                    orm_db.or_(
+                        Order.user_id == uid,
+                        is_admin,
+                    ),
+                )
+            )
 
             if not don:
                 raise ValueError("Không thể hủy đơn hàng này.")
 
-            cur = conn.execute(
-                """
-                UPDATE orders SET status = 'Đã hủy'
-                WHERE id = ? AND status = 'Chờ xử lý'
-                  AND (user_id = ? OR ? = 1)
-                """,
-                (oid, g.user["id"], g.user["is_admin"]),
+            coupon_code = don.coupon_code
+
+            # Chỉ cập nhật nếu đơn vẫn đang chờ xử lý.
+            result = orm_db.session.execute(
+                orm_db.update(Order)
+                .where(
+                    Order.id == oid,
+                    Order.status == "Chờ xử lý",
+                    orm_db.or_(
+                        Order.user_id == uid,
+                        is_admin,
+                    ),
+                )
+                .values(status="Đã hủy")
             )
 
-            if cur.rowcount != 1:
+            if result.rowcount != 1:
                 raise ValueError("Không thể hủy đơn hàng này.")
 
-            lines = conn.execute(
-                """
-                SELECT product_id, qty
-                FROM order_items WHERE order_id = ?
-                """,
-                (oid,),
-            ).fetchall()
+            # Lấy các sản phẩm trong đơn để hoàn lại tồn kho.
+            lines = orm_db.session.execute(
+                orm_db.select(
+                    OrderItem.product_id,
+                    OrderItem.qty,
+                ).where(OrderItem.order_id == oid)
+            ).all()
 
-            for line in lines:
-                conn.execute(
-                    "UPDATE products SET stock = stock + ? WHERE id = ?",
-                    (line["qty"], line["product_id"]),
+            for product_id, qty in lines:
+                orm_db.session.execute(
+                    orm_db.update(Product)
+                    .where(Product.id == product_id)
+                    .values(stock=Product.stock + qty)
                 )
 
-            if don["coupon_code"]:
-                conn.execute(
-                    """
-                    UPDATE coupons
-                    SET used = used - 1
-                    WHERE code = ? AND used > 0
-                    """,
-                    (don["coupon_code"],),
+            # Hoàn lại lượt sử dụng mã giảm giá.
+            if coupon_code:
+                orm_db.session.execute(
+                    orm_db.update(Coupon)
+                    .where(
+                        Coupon.code == coupon_code,
+                        Coupon.used > 0,
+                    )
+                    .values(used=Coupon.used - 1)
                 )
 
     except ValueError as e:
@@ -476,8 +506,9 @@ def cancel_order(oid):
             "success",
         )
 
-    return redirect(url_for("admin.admin" if g.user["is_admin"] else "main.orders"))
-
+    return redirect(
+        url_for("admin.admin" if is_admin else "main.orders")
+    )
 
 @main_bp.route("/uploads/<name>")
 def uploaded_image(name):
