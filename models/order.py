@@ -31,12 +31,8 @@ class Order(db.Model):
 class OrderItem(db.Model):
     __tablename__ = "order_items"
 
-    order_id = db.Column(
-        db.Integer, db.ForeignKey("orders.id"), primary_key=True
-    )
-    product_id = db.Column(
-        db.Integer, db.ForeignKey("products.id"), primary_key=True
-    )
+    order_id = db.Column(db.Integer, db.ForeignKey("orders.id"), primary_key=True)
+    product_id = db.Column(db.Integer, db.ForeignKey("products.id"), primary_key=True)
     qty = db.Column(db.Integer, nullable=False)
     price = db.Column(db.Integer, nullable=False)
 

@@ -46,10 +46,7 @@ def thong_ke(conn_or_days, so_ngay=None):
         .group_by(ngay_don_hang)
     ).all()
 
-    du_lieu_ngay = {
-        row.ngay: (row.doanh_thu, row.so_don)
-        for row in rows
-    }
+    du_lieu_ngay = {row.ngay: (row.doanh_thu, row.so_don) for row in rows}
 
     theo_ngay = []
 
@@ -59,17 +56,13 @@ def thong_ke(conn_or_days, so_ngay=None):
             ngay_iso,
             (0, 0),
         )
-        theo_ngay.append(
-            (ngay_iso, doanh_thu_ngay, so_don_ngay)
-        )
+        theo_ngay.append((ngay_iso, doanh_thu_ngay, so_don_ngay))
 
     ban_chay = db.session.execute(
         db.select(
             Product.name.label("ten"),
             func.sum(OrderItem.qty).label("so_luong"),
-            func.sum(
-                OrderItem.qty * OrderItem.price
-            ).label("doanh_thu_san_pham"),
+            func.sum(OrderItem.qty * OrderItem.price).label("doanh_thu_san_pham"),
         )
         .join(Order, Order.id == OrderItem.order_id)
         .join(Product, Product.id == OrderItem.product_id)

@@ -30,9 +30,7 @@ def create_app(config_class=None, test_config=None):
             and "SQLALCHEMY_DATABASE_URI" not in test_config
         ):
             database_path = str(app.config["DATABASE"]).replace("\\", "/")
-            app.config["SQLALCHEMY_DATABASE_URI"] = (
-                f"sqlite:///{database_path}"
-            )
+            app.config["SQLALCHEMY_DATABASE_URI"] = f"sqlite:///{database_path}"
 
     init_database(app)
     init_extensions(app)

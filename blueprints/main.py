@@ -46,16 +46,15 @@ def index():
     dieu_kien = [Product.active.is_(True)]
 
     if q:
-        dieu_kien.append(
-            func.fold(Product.name).like(f"%{q.casefold()}%")
-        )
+        if orm_db.engine.dialect.name == "sqlite":
+            dieu_kien.append(func.fold(Product.name).like(f"%{q.casefold()}%"))
+        else:
+            dieu_kien.append(func.lower(Product.name).like(f"%{q.lower()}%"))
 
     if cat:
         dieu_kien.append(Product.category == cat)
 
-    total = orm_db.session.scalar(
-        orm_db.select(func.count(Product.id)).where(*dieu_kien)
-    )
+    total = orm_db.session.scalar(orm_db.select(func.count(Product.id)).where(*dieu_kien))
 
     per_page = 8
     total_pages = max(1, (total + per_page - 1) // per_page)
@@ -81,12 +80,8 @@ def index():
     rows = orm_db.session.execute(
         orm_db.select(
             Product,
-            func.coalesce(thong_ke_danh_gia.c.avg_rating, 0).label(
-                "avg_rating"
-            ),
-            func.coalesce(thong_ke_danh_gia.c.n_reviews, 0).label(
-                "n_reviews"
-            ),
+            func.coalesce(thong_ke_danh_gia.c.avg_rating, 0).label("avg_rating"),
+            func.coalesce(thong_ke_danh_gia.c.n_reviews, 0).label("n_reviews"),
         )
         .outerjoin(
             thong_ke_danh_gia,
@@ -130,10 +125,7 @@ def index():
 def product(pid):
     p = get_product(pid)
 
-    duoc_danh_gia = (
-        g.user is not None
-        and da_nhan_hang(g.user["id"], pid)
-    )
+    duoc_danh_gia = g.user is not None and da_nhan_hang(g.user.id, pid)
 
     reviews = orm_db.session.scalars(
         orm_db.select(Review)
@@ -146,11 +138,7 @@ def product(pid):
         email = review.user.email
         vi_tri_at = email.find("@")
 
-        so_ky_tu = (
-            min(2, vi_tri_at)
-            if vi_tri_at > 1
-            else 1
-        )
+        so_ky_tu = min(2, vi_tri_at) if vi_tri_at > 1 else 1
 
         review.email_mask = email[:so_ky_tu] + "***"
 
@@ -194,7 +182,7 @@ def submit_review(pid):
         flash("Nhận xét không được vượt quá 1000 ký tự.")
         return redirect(url_for("main.product", pid=pid))
 
-    uid = g.user["id"]
+    uid = g.user.id
 
     if not da_nhan_hang(uid, pid):
         flash("Bạn cần nhận hàng thành công mới được đánh giá.", "error")
@@ -224,6 +212,7 @@ def submit_review(pid):
     flash("Đánh giá sản phẩm thành công.")
     return redirect(url_for("main.product", pid=pid))
 
+
 @main_bp.post("/reviews/<int:rid>/delete")
 @login_required
 def delete_review(rid):
@@ -232,7 +221,7 @@ def delete_review(rid):
     if not review:
         abort(404)
 
-    if review.user_id != g.user["id"] and not g.user["is_admin"]:
+    if review.user_id != g.user.id and not g.user.is_admin:
         abort(403)
 
     pid = review.product_id
@@ -242,6 +231,7 @@ def delete_review(rid):
 
     flash("Đã xóa đánh giá.", "success")
     return redirect(url_for("main.product", pid=pid))
+
 
 @main_bp.route("/cart")
 def cart():
@@ -308,7 +298,6 @@ def apply_coupon():
     return redirect(url_for("main.cart"))
 
 
-
 @main_bp.post("/checkout")
 @login_required
 def checkout():
@@ -334,9 +323,7 @@ def checkout():
                 ma, ly_do = kiem_tra_ma(code, total)
 
                 if not ma:
-                    raise LoiMaGiamGia(
-                        f"Mã giảm giá không hợp lệ: {ly_do}"
-                    )
+                    raise LoiMaGiamGia(f"Mã giảm giá không hợp lệ: {ly_do}")
 
                 coupon_code = ma.code
                 discount = tinh_giam_gia(ma.kind, ma.value, total)
@@ -360,10 +347,7 @@ def checkout():
                 )
 
                 if result.rowcount != 1:
-                    raise LoiMaGiamGia(
-                        "Mã giảm giá vừa hết lượt sử dụng. "
-                        "Vui lòng kiểm tra lại."
-                    )
+                    raise LoiMaGiamGia("Mã giảm giá vừa hết lượt sử dụng. Vui lòng kiểm tra lại.")
 
             order = Order(
                 user_id=g.user.id,
@@ -389,9 +373,7 @@ def checkout():
                 )
 
                 if result.rowcount != 1:
-                    raise ValueError(
-                        f"Sản phẩm {product.name} không đủ hàng."
-                    )
+                    raise ValueError(f"Sản phẩm {product.name} không đủ hàng.")
 
                 orm_db.session.add(
                     OrderItem(
@@ -423,16 +405,15 @@ def checkout():
 def orders():
     return render_template(
         "orders.html",
-        orders=fetch_orders(user_id=g.user["id"]),
+        orders=fetch_orders(user_id=g.user.id),
     )
-
 
 
 @main_bp.post("/orders/<int:oid>/cancel")
 @login_required
 def cancel_order(oid):
-    uid = g.user["id"]
-    is_admin = g.user["is_admin"]
+    uid = g.user.id
+    is_admin = g.user.is_admin
 
     # Kết thúc transaction đọc trước khi bắt đầu transaction ghi.
     orm_db.session.rollback()
@@ -506,9 +487,8 @@ def cancel_order(oid):
             "success",
         )
 
-    return redirect(
-        url_for("admin.admin" if is_admin else "main.orders")
-    )
+    return redirect(url_for("admin.admin" if is_admin else "main.orders"))
+
 
 @main_bp.route("/uploads/<name>")
 def uploaded_image(name):

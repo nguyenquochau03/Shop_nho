@@ -1,4 +1,3 @@
-
 from datetime import date
 
 import click
@@ -15,9 +14,7 @@ from models import Coupon, User
 def create_admin(email, password):
     email = email.strip().lower()
 
-    user = db.session.scalar(
-        db.select(User).where(User.email == email)
-    )
+    user = db.session.scalar(db.select(User).where(User.email == email))
 
     if user:
         user.password = generate_password_hash(password)
@@ -34,9 +31,7 @@ def create_admin(email, password):
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
-        raise click.ClickException(
-            "Không thể tạo hoặc cập nhật tài khoản quản trị."
-        ) from None
+        raise click.ClickException("Không thể tạo hoặc cập nhật tài khoản quản trị.") from None
 
     click.echo("Đã tạo tài khoản quản trị.")
 
@@ -64,9 +59,7 @@ def create_coupon(code, kind, value, min_total, max_uses, expires):
         try:
             expires = date.fromisoformat(expires).isoformat()
         except ValueError:
-            raise click.BadParameter(
-                "Ngày hết hạn phải có dạng YYYY-MM-DD."
-            ) from None
+            raise click.BadParameter("Ngày hết hạn phải có dạng YYYY-MM-DD.") from None
 
     coupon = Coupon(
         code=code,
@@ -83,9 +76,7 @@ def create_coupon(code, kind, value, min_total, max_uses, expires):
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
-        raise click.ClickException(
-            "Mã đã tồn tại hoặc dữ liệu không hợp lệ."
-        ) from None
+        raise click.ClickException("Mã đã tồn tại hoặc dữ liệu không hợp lệ.") from None
 
     click.echo(f"Đã tạo mã giảm giá {code}.")
 

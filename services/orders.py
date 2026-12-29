@@ -35,10 +35,7 @@ def fetch_orders(user_id=None):
             }
         )
 
-    return [
-        (order, items_by_order[order.id])
-        for order in orders
-    ]
+    return [(order, items_by_order[order.id]) for order in orders]
 
 
 def da_nhan_hang(uid, pid):

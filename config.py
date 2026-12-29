@@ -1,4 +1,3 @@
-
 import os
 import secrets
 
@@ -38,9 +37,7 @@ class ProductionConfig(Config):
 class TestingConfig(Config):
     TESTING = True
 
-    SQLALCHEMY_DATABASE_URI = (
-        "sqlite:///" + Config.DATABASE.replace("\\", "/")
-    )
+    SQLALCHEMY_DATABASE_URI = "sqlite:///" + Config.DATABASE.replace("\\", "/")
 
 
 def get_config():
@@ -55,8 +52,6 @@ def get_config():
     config = configs.get(env, DevelopmentConfig)
 
     if config is not TestingConfig and not config.SQLALCHEMY_DATABASE_URI:
-        raise RuntimeError(
-            "Chưa cấu hình DATABASE_URL trong file .env"
-        )
+        raise RuntimeError("Chưa cấu hình DATABASE_URL trong file .env")
 
     return config

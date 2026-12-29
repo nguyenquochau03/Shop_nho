@@ -1,4 +1,3 @@
-
 import re
 from pathlib import Path
 
@@ -28,9 +27,7 @@ admin_bp = Blueprint("admin", __name__)
 @admin_required
 def admin():
     products = orm_db.session.scalars(
-        orm_db.select(Product)
-        .where(Product.active.is_(True))
-        .order_by(Product.id.desc())
+        orm_db.select(Product).where(Product.active.is_(True)).order_by(Product.id.desc())
     ).all()
 
     return render_template(
@@ -91,10 +88,9 @@ def edit_product(pid=None):
             orm_db.session.rollback()
 
             if anh_moi:
-                (
-                    Path(current_app.config["UPLOAD_DIR"])
-                    / Path(anh_moi).name
-                ).unlink(missing_ok=True)
+                (Path(current_app.config["UPLOAD_DIR"]) / Path(anh_moi).name).unlink(
+                    missing_ok=True
+                )
 
             raise
 
@@ -102,9 +98,7 @@ def edit_product(pid=None):
             ten_cu = anh_cu.removeprefix("/uploads/")
 
             if re.fullmatch(r"[0-9a-f]{32}\.(png|jpg|gif|webp)", ten_cu):
-                (
-                    Path(current_app.config["UPLOAD_DIR"]) / ten_cu
-                ).unlink(missing_ok=True)
+                (Path(current_app.config["UPLOAD_DIR"]) / ten_cu).unlink(missing_ok=True)
 
         flash(
             "Cập nhật sản phẩm thành công." if p else "Thêm sản phẩm thành công.",
@@ -119,9 +113,7 @@ def edit_product(pid=None):
 @admin_required
 def hidden_products():
     products = orm_db.session.scalars(
-        orm_db.select(Product)
-        .where(Product.active.is_(False))
-        .order_by(Product.id.desc())
+        orm_db.select(Product).where(Product.active.is_(False)).order_by(Product.id.desc())
     ).all()
 
     return render_template("hidden_products.html", products=products)

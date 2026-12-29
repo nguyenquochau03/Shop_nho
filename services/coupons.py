@@ -40,9 +40,7 @@ def kiem_tra_ma(code, tong):
         return None, "Mã giảm giá đã hết lượt sử dụng."
 
     if tong < ma.min_total:
-        return None, (
-            f"Đơn hàng cần tối thiểu {vnd(ma.min_total)} để dùng mã."
-        )
+        return None, (f"Đơn hàng cần tối thiểu {vnd(ma.min_total)} để dùng mã.")
 
     return ma, None
 
