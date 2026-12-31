@@ -21,13 +21,18 @@ def pg_app():
     if url.drivername != "postgresql+psycopg" or url.database != "cho_nho_test":
         pytest.fail("Chi duoc phep chay test tren PostgreSQL cho_nho_test")
 
-    return create_app(
+    app = create_app(
         config_class=TestingConfig,
         test_config={
             "TESTING": True,
             "SQLALCHEMY_DATABASE_URI": database_url,
         },
     )
+
+    with app.app_context():
+        db.create_all()
+
+    return app
 
 
 @pytest.fixture
