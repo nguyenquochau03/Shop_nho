@@ -1,22 +1,35 @@
-import app as shop
+from sqlalchemy import text
+
+from extensions import db
+from models import Product
 
 MAT_KHAU = "matkhau123"
 GIAO_HANG = dict(name="An", phone="0900000000", address="1 Lê Lợi")
 
 
 # ---------- hàm hỗ trợ ----------
-def db_query(sql, args=()):
-    conn = shop.db()
-    return conn.execute(sql, args).fetchall()
+def chay_sql(sql, args=()):
+    """Chạy một câu SQL (tham số viết bằng ?), trả về các dòng nếu có."""
+    phan = sql.split("?")
+    cau = phan[0] + "".join(f":p{i}{p}" for i, p in enumerate(phan[1:]))
+    try:
+        kq = db.session.execute(text(cau), {f"p{i}": v for i, v in enumerate(args)})
+        dong = kq.mappings().all() if kq.returns_rows else []
+        db.session.commit()
+        return dong
+    finally:
+        db.session.remove()
+
+
+db_query = chay_sql
 
 
 def them_san_pham(ten="Sản phẩm thử", ton_kho=3, gia=100000):
-    conn = shop.db()
-    with conn:
-        pid = conn.execute(
-            "INSERT INTO products(name,category,price,stock) VALUES(?,?,?,?)",
-            (ten, "Thử", gia, ton_kho),
-        ).lastrowid
+    sp = Product(name=ten, category="Thử", price=gia, stock=ton_kho, active=True)
+    db.session.add(sp)
+    db.session.commit()
+    pid = sp.id
+    db.session.remove()
     return pid
 
 
@@ -34,9 +47,7 @@ def dang_ky(client, email="khach@example.com"):
 
 def dang_ky_admin(client, email="admin@example.com"):
     dang_ky(client, email)
-    conn = shop.db()
-    with conn:
-        conn.execute("UPDATE users SET is_admin=1 WHERE email=?", (email,))
+    chay_sql("UPDATE users SET is_admin=TRUE WHERE email=?", (email,))
 
 
 # ---------- test ----------

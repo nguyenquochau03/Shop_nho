@@ -5,7 +5,30 @@ from sqlalchemy.exc import IntegrityError
 from werkzeug.security import generate_password_hash
 
 from extensions import db
-from models import Coupon, User
+from models import Coupon, Product, User
+
+SAN_PHAM_MAU = [
+    ("Áo thun cotton", "Thời trang", 149000, 50, "Cotton 100%, thoáng mát."),
+    ("Tai nghe Bluetooth", "Điện tử", 590000, 20, "Pin 24 giờ, chống ồn."),
+    ("Bình giữ nhiệt 500ml", "Gia dụng", 220000, 35, "Inox 304, giữ nóng 12 giờ."),
+    ("Balo laptop", "Thời trang", 450000, 15, "Chống nước, vừa laptop 15,6 inch."),
+]
+
+
+def them_san_pham_mau():
+    """Thêm sản phẩm mẫu nếu bảng còn trống. Trả về số sản phẩm đã thêm."""
+    if db.session.scalar(db.select(Product.id).limit(1)) is not None:
+        return 0
+
+    cot = ("name", "category", "price", "stock", "description")
+    db.session.add_all(Product(**dict(zip(cot, dong, strict=True))) for dong in SAN_PHAM_MAU)
+    db.session.commit()
+    return len(SAN_PHAM_MAU)
+
+
+@click.command("seed")
+def seed():
+    click.echo(f"Đã thêm {them_san_pham_mau()} sản phẩm mẫu.")
 
 
 @click.command("create-admin")
@@ -82,5 +105,6 @@ def create_coupon(code, kind, value, min_total, max_uses, expires):
 
 
 def register_commands(app):
+    app.cli.add_command(seed)
     app.cli.add_command(create_admin)
     app.cli.add_command(create_coupon)

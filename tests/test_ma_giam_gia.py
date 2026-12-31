@@ -1,10 +1,11 @@
-import sqlite3
 from datetime import date, timedelta
 
 import pytest
-from test_shop import GIAO_HANG, dang_ky, db_query, post, them_san_pham
+from test_shop import GIAO_HANG, chay_sql, dang_ky, db_query, post, them_san_pham
 
 import app as shop
+from extensions import db
+from models import Coupon
 
 
 def ngay(so_ngay):
@@ -13,20 +14,11 @@ def ngay(so_ngay):
 
 
 def them_ma(code="GIAM10", kieu="percent", gia_tri=10, **tuy_chon):
-    cot = dict(min_total=0, max_uses=None, used=0, expires=None, active=1)
+    cot = dict(min_total=0, max_uses=None, used=0, expires=None, active=True)
     cot.update(tuy_chon)
-    conn = shop.db()
-    with conn:
-        conn.execute(
-            "INSERT INTO coupons(code,kind,value,min_total,max_uses,used,expires,active) "
-            "VALUES(?,?,?,?,?,?,?,?)",
-            (
-                code,
-                kieu,
-                gia_tri,
-                *[cot[k] for k in ("min_total", "max_uses", "used", "expires", "active")],
-            ),
-        )
+    db.session.add(Coupon(code=code, kind=kieu, value=gia_tri, **cot))
+    db.session.commit()
+    db.session.remove()
 
 
 def gio_hang_200k(client):
@@ -75,7 +67,7 @@ def test_ma_khong_phan_biet_hoa_thuong_va_khoang_trang(client):
         ("GIAM10", dict(expires=ngay(-1))),  # hết hạn từ hôm qua
         ("GIAM10", dict(min_total=500000)),  # chưa đủ giá trị đơn tối thiểu
         ("GIAM10", dict(max_uses=5, used=5)),  # hết lượt dùng
-        ("GIAM10", dict(active=0)),  # đã bị tắt
+        ("GIAM10", dict(active=False)),  # đã bị tắt
     ],
 )
 def test_ma_khong_hop_le_bi_tu_choi(client, code_nhap, tuy_chon):
@@ -107,9 +99,7 @@ def test_ma_het_luot_truoc_luc_dat_hang_thi_khong_tao_don(client):
     pid = gio_hang_200k(client)
     post(client, "/cart/coupon", code="GIAM10")
     # có người khác dùng mất lượt cuối cùng trước khi khách bấm đặt hàng
-    conn = shop.db()
-    with conn:
-        conn.execute("UPDATE coupons SET used = 1")
+    chay_sql("UPDATE coupons SET used = 1")
 
     post(client, "/checkout", **GIAO_HANG)
 
@@ -128,46 +118,3 @@ def test_huy_don_hoan_lai_luot_dung_ma(client):
     post(client, f"/orders/{oid}/cancel")
 
     assert db_query("SELECT used FROM coupons")[0]["used"] == 0
-
-
-# ---------- nâng cấp database cũ ----------
-def test_nang_cap_database_cu_them_cot_va_bang_moi(tmp_path):
-    cu = tmp_path / "cu.db"
-    conn = sqlite3.connect(cu)
-    with conn:
-        conn.executescript(  # bảng orders như trước khi có mã giảm giá
-            """
-            CREATE TABLE users(
-              id INTEGER PRIMARY KEY, email TEXT UNIQUE NOT NULL,
-              password TEXT NOT NULL, is_admin INTEGER NOT NULL DEFAULT 0);
-            CREATE TABLE orders(
-              id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id),
-              name TEXT NOT NULL, phone TEXT NOT NULL, address TEXT NOT NULL,
-              total INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'Chờ xử lý',
-              created TEXT NOT NULL DEFAULT (datetime('now','localtime')));
-            INSERT INTO users(email,password) VALUES('a@b.c','x');
-            INSERT INTO orders(user_id,name,phone,address,total) VALUES(1,'An','09','HN',150000);
-            """
-        )
-    conn.close()
-
-    app = shop.create_app(
-        test_config={
-            "TESTING": True,
-            "DATABASE": cu,
-            "UPLOAD_DIR": tmp_path / "uploads",
-        }
-    )
-
-    with app.app_context():
-        shop.init_db()
-
-        conn = shop.db()
-        cot = {r["name"] for r in conn.execute("PRAGMA table_info(orders)")}
-        assert {"discount", "coupon_code"} <= cot
-
-        don = conn.execute("SELECT total, discount FROM orders").fetchone()
-        assert (don["total"], don["discount"]) == (150000, 0)
-
-        so_ma = conn.execute("SELECT COUNT(*) FROM coupons").fetchone()[0]
-        assert so_ma == 0

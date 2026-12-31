@@ -6,14 +6,11 @@ from extensions import db
 from models import Order, OrderItem, Product
 
 
-def thong_ke(conn_or_days, so_ngay=None):
-    if so_ngay is None:
-        so_ngay = conn_or_days
-
+def thong_ke(so_ngay):
     hom_nay = date.today()
     ngay_bat_dau = hom_nay - timedelta(days=so_ngay - 1)
 
-    ngay_don_hang = func.date(Order.created)
+    ngay_don_hang = func.substr(Order.created, 1, 10)  # created dạng 'YYYY-MM-DD HH:MM:SS'
 
     dieu_kien = (
         Order.status != "Đã hủy",
@@ -68,7 +65,7 @@ def thong_ke(conn_or_days, so_ngay=None):
         .join(Product, Product.id == OrderItem.product_id)
         .where(
             Order.status != "Đã hủy",
-            func.date(Order.created).between(
+            ngay_don_hang.between(
                 ngay_bat_dau.isoformat(),
                 hom_nay.isoformat(),
             ),

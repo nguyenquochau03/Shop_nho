@@ -1,15 +1,14 @@
-import sqlite3
-
 import pytest
-from test_shop import GIAO_HANG, dang_ky, db_query, post, them_san_pham
+from sqlalchemy import event
+from sqlalchemy.exc import IntegrityError
+from test_shop import GIAO_HANG, chay_sql, dang_ky, db_query, post, them_san_pham
 
-import app as shop
+from extensions import db
 
-
-def chay_sql(sql, args=()):
-    conn = shop.db()
-    with conn:
-        conn.execute(sql, args)
+THEM_DANH_GIA = (
+    "INSERT INTO reviews(product_id,user_id,rating,comment,created) "
+    "VALUES(?,?,?,'','2026-01-01 00:00:00')"
+)
 
 
 def mua_hang(client, pid, email="khach@example.com", trang_thai="Hoàn tất"):
@@ -129,20 +128,19 @@ def test_nhan_xet_duoc_escape_html(client):
     assert "<b>đậm</b>" not in html
 
 
-def test_trang_chu_khong_truy_van_them_theo_tung_san_pham(client, monkeypatch):
+def test_trang_chu_khong_truy_van_them_theo_tung_san_pham(client):
     cau_lenh = []
-    db_goc = shop.db
 
-    def db_co_dem():
-        conn = db_goc()
-        conn.set_trace_callback(cau_lenh.append)
-        return conn
-
-    monkeypatch.setattr(shop, "db", db_co_dem)
+    def ghi_lai(conn, cursor, statement, parameters, context, executemany):
+        cau_lenh.append(statement)
 
     def dem_cau_lenh():
         cau_lenh.clear()
-        client.get("/")
+        event.listen(db.engine, "before_cursor_execute", ghi_lai)
+        try:
+            client.get("/")
+        finally:
+            event.remove(db.engine, "before_cursor_execute", ghi_lai)
         return len(cau_lenh)
 
     dang_ky(client)
@@ -150,7 +148,7 @@ def test_trang_chu_khong_truy_van_them_theo_tung_san_pham(client, monkeypatch):
     truoc = dem_cau_lenh()  # 4 sản phẩm mẫu, chưa có đánh giá
     for i in range(4):
         pid = them_san_pham(f"Hàng {i}")
-        chay_sql("INSERT INTO reviews(product_id,user_id,rating) VALUES(?,?,?)", (pid, uid, 5))
+        chay_sql(THEM_DANH_GIA, (pid, uid, 5))
     sau = dem_cau_lenh()  # 8 sản phẩm trên trang, 4 sản phẩm có đánh giá
 
     assert truoc == sau
@@ -179,7 +177,7 @@ def test_nguoi_la_khong_xoa_duoc_nhung_admin_xoa_duoc(client):
 
     admin = client.application.test_client()
     dang_ky(admin, "admin@example.com")
-    chay_sql("UPDATE users SET is_admin=1 WHERE email=?", ("admin@example.com",))
+    chay_sql("UPDATE users SET is_admin=TRUE WHERE email=?", ("admin@example.com",))
     post(admin, f"/reviews/{rid}/delete")
     assert cac_danh_gia() == []
 
@@ -188,11 +186,11 @@ def test_database_tu_chan_du_lieu_sai(client):
     pid = them_san_pham()
     dang_ky(client)
     uid = db_query("SELECT id FROM users")[0]["id"]
-    them = "INSERT INTO reviews(product_id,user_id,rating) VALUES(?,?,?)"
+    them = THEM_DANH_GIA
 
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(IntegrityError):
         chay_sql(them, (pid, uid, 7))  # điểm ngoài khoảng 1 đến 5
 
     chay_sql(them, (pid, uid, 5))
-    with pytest.raises(sqlite3.IntegrityError):
+    with pytest.raises(IntegrityError):
         chay_sql(them, (pid, uid, 4))  # cùng một người đánh giá hai lần

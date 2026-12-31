@@ -46,10 +46,7 @@ def index():
     dieu_kien = [Product.active.is_(True)]
 
     if q:
-        if orm_db.engine.dialect.name == "sqlite":
-            dieu_kien.append(func.fold(Product.name).like(f"%{q.casefold()}%"))
-        else:
-            dieu_kien.append(func.lower(Product.name).like(f"%{q.lower()}%"))
+        dieu_kien.append(Product.name.icontains(q, autoescape=True))
 
     if cat:
         dieu_kien.append(Product.category == cat)

@@ -1,40 +1,52 @@
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
-from test_shop import dang_ky, them_san_pham
+from test_shop import chay_sql, dang_ky, them_san_pham
 
 import app as shop
+from extensions import db
+from models import Order, OrderItem, User
 
 
-def ghi_sql(sql, args=()):
-    conn = shop.db()
-    with conn:
-        return conn.execute(sql, args).lastrowid
+def luu(doi_tuong):
+    db.session.add(doi_tuong)
+    db.session.commit()
+    ma = getattr(doi_tuong, "id", None)
+    db.session.remove()
+    return ma
 
 
 def tao_khach(email="khach@example.com"):
-    return ghi_sql("INSERT INTO users(email,password) VALUES(?,'x')", (email,))
+    return luu(User(email=email, password="x", is_admin=False))
 
 
 def them_don(uid, ngay_truoc, tong, trang_thai="Hoàn tất", giam=0, dong=()):
     """Thêm đơn cách hôm nay `ngay_truoc` ngày; dong = [(product_id, so_luong, gia_luc_mua)]."""
-    oid = ghi_sql(
-        "INSERT INTO orders(user_id,name,phone,address,total,status,discount,created) "
-        "VALUES(?,?,?,?,?,?,?,datetime('now','localtime',?))",
-        (uid, "An", "0900000000", "HN", tong, trang_thai, giam, f"-{ngay_truoc} days"),
+    oid = luu(
+        Order(
+            user_id=uid,
+            name="An",
+            phone="0900000000",
+            address="HN",
+            total=tong,
+            status=trang_thai,
+            discount=giam,
+            created=datetime.now() - timedelta(days=ngay_truoc),
+        )
     )
     for pid, so_luong, gia in dong:
-        ghi_sql("INSERT INTO order_items VALUES(?,?,?,?)", (oid, pid, so_luong, gia))
+        db.session.add(OrderItem(order_id=oid, product_id=pid, qty=so_luong, price=gia))
+    db.session.commit()
+    db.session.remove()
     return oid
 
 
 def lay_thong_ke(so_ngay=30):
-    conn = shop.db()
-    return shop.thong_ke(conn, so_ngay)
+    return shop.thong_ke(so_ngay)
 
 
 def dang_ky_admin(client, email="admin@example.com"):
     dang_ky(client, email)
-    ghi_sql("UPDATE users SET is_admin=1 WHERE email=?", (email,))
+    chay_sql("UPDATE users SET is_admin=TRUE WHERE email=?", (email,))
 
 
 # ---------- tính số liệu ----------
@@ -87,7 +99,7 @@ def test_ban_chay_theo_so_luong_va_gia_luc_mua(client):
     them_don(uid, 0, 300000, dong=[(a, 3, 100000)])
     them_don(uid, 0, 250000, dong=[(b, 5, 50000)])
     them_don(uid, 0, 9000000, "Đã hủy", dong=[(c, 100, 90000)])
-    ghi_sql("UPDATE products SET price=999999 WHERE id=?", (a,))  # giá hiện tại đổi sau này
+    chay_sql("UPDATE products SET price=999999 WHERE id=?", (a,))  # giá hiện tại đổi sau này
 
     ban_chay = lay_thong_ke()["ban_chay"]
     assert ban_chay == [("Hàng B", 5, 250000), ("Hàng A", 3, 300000)]
