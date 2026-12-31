@@ -1,22 +1,23 @@
 from flask import session
 
-from database import db
+from extensions import db
+from models import Product
 
 
 def cart_items():
     items = []
 
     for pid, qty in session.get("cart", {}).items():
-        p = (
-            db()
-            .execute(
-                "SELECT * FROM products WHERE id=? AND active=1",
-                (pid,),
+        product = db.session.scalar(
+            db.select(Product).where(
+                Product.id == int(pid),
+                Product.active.is_(True),
             )
-            .fetchone()
         )
 
-        if p:
-            items.append((p, qty))
+        if product:
+            items.append((product, qty))
 
-    return items, sum(p["price"] * qty for p, qty in items)
+    total = sum(product.price * qty for product, qty in items)
+
+    return items, total

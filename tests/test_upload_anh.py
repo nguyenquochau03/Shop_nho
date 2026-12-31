@@ -3,9 +3,7 @@ import re
 import struct
 import zlib
 
-from test_shop import dang_ky, db_query, post
-
-import app as shop
+from test_shop import chay_sql, dang_ky, db_query, post
 
 
 def tao_png(r=255, g=0, b=0):
@@ -22,9 +20,7 @@ def tao_png(r=255, g=0, b=0):
 
 def tao_admin(client, email="admin@example.com"):
     dang_ky(client, email)
-    conn = shop.db()
-    with conn:
-        conn.execute("UPDATE users SET is_admin=1 WHERE email=?", (email,))
+    chay_sql("UPDATE users SET is_admin=TRUE WHERE email=?", (email,))
 
 
 def thu_muc_upload(client):

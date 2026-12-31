@@ -1,5 +1,3 @@
-import sqlite3
-
 from flask import (
     Blueprint,
     flash,
@@ -10,9 +8,11 @@ from flask import (
     session,
     url_for,
 )
+from sqlalchemy.exc import IntegrityError
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from database import db
+from extensions import db
+from models import User
 from security import login_required
 
 auth_bp = Blueprint("auth", __name__)
@@ -29,22 +29,25 @@ def auth(mode):
                 flash("Mật khẩu cần ít nhất 8 ký tự.")
                 return redirect(request.path)
 
+            user = User(
+                email=email,
+                password=generate_password_hash(password),
+            )
+
             try:
-                with db() as conn:
-                    conn.execute(
-                        "INSERT INTO users(email,password) VALUES(?,?)",
-                        (email, generate_password_hash(password)),
-                    )
-            except sqlite3.IntegrityError:
+                db.session.add(user)
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
                 flash("Email đã được đăng ký.")
                 return redirect(request.path)
 
-        user = db().execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
+        user = db.session.query(User).filter_by(email=email).first()
 
-        if user and check_password_hash(user["password"], password):
+        if user and check_password_hash(user.password, password):
             items = session.get("cart", {})
             session.clear()
-            session.update(uid=user["id"], cart=items)
+            session.update(uid=user.id, cart=items)
             return redirect(url_for("main.index"))
 
         flash("Sai email hoặc mật khẩu.")
@@ -60,7 +63,7 @@ def change_password():
         new_password = request.form.get("new_password", "")
         confirm_password = request.form.get("confirm_password", "")
 
-        if not check_password_hash(g.user["password"], old_password):
+        if not check_password_hash(g.user.password, old_password):
             flash("Mật khẩu hiện tại không chính xác.", "danger")
             return redirect(url_for("auth.change_password"))
 
@@ -72,11 +75,8 @@ def change_password():
             flash("Mật khẩu xác nhận không khớp.", "danger")
             return redirect(url_for("auth.change_password"))
 
-        with db() as conn:
-            conn.execute(
-                "UPDATE users SET password=? WHERE id=?",
-                (generate_password_hash(new_password), g.user["id"]),
-            )
+        g.user.password = generate_password_hash(new_password)
+        db.session.commit()
 
         flash("Đổi mật khẩu thành công!", "success")
         return redirect(url_for("auth.change_password"))
